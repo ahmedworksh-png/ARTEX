@@ -35,12 +35,18 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 24. `ed21f64d` — parameterized Finding list filters, literal wildcard search and stable pagination.
 25. `5ee2683b` — live finding groups by task with severity counts and independent paged totals.
 26. `9ced6a9d` — live dashboard Finding statistics in one repeatable-read, read-only PostgreSQL snapshot.
+27. `5a4856f5` — embed the upstream ATT&CK, CWE and OWASP WSTG datasets with validation, exact-ID lookup, ranked search and original attribution/license files.
+28. `d4f15268` — initial CommonMark-aware unsupported-absolute-claim scanner and tests (CI exposed 10 qualification/decoding gaps).
+29. `f4d17792` — align the negation/advice/denial rules with the Go grammar and add single-pass CommonMark reference decoding.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51938002900` for `9ced6a9d` completed successfully: 185 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
+- GitHub Actions run `51939613876` for `f4d17792` completed successfully: 291 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging of all embedded knowledge and license assets.
+- GitHub Actions run `51939075069` for `5a4856f5` completed successfully: 212 tests, Python compilation, PostgreSQL 16 migrations and wheel packaging.
+- GitHub Actions run `51938425728` for `65c4ff84` completed successfully: 195 tests, Python compilation and wheel packaging.
+- GitHub Actions run `51938642208` for `5060fce5` completed successfully: 202 tests, Python compilation and wheel packaging.
 - GitHub Actions run `51937839767` for `5ee2683b` completed successfully: 185 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
 - GitHub Actions run `51937679593` for `ed21f64d` completed successfully.
 - GitHub Actions run `51934739317` for `12e6f459` completed successfully.
@@ -59,7 +65,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; Markdown AST heading reindentation and unsupported-claim scanning remain unported. CSV export and bounded safe per-finding filenames have a Python slice; the full ZIP archive writer, traffic attachments and canonical CWE pack are still outstanding. Configuration functions are not yet wired through the API/server or deployment lifecycle.
+- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; Markdown AST heading reindentation and the full report renderer remain unported. A CommonMark-aware subset of unsupported-absolute-claim checks now exists and is tested. CSV export and bounded safe per-finding filenames have a Python slice; the full ZIP archive writer and traffic attachments are still outstanding; the ATT&CK/CWE/WSTG knowledge data and canonical CWE validation are now packaged. Configuration functions are not yet wired through the API/server or deployment lifecycle.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 

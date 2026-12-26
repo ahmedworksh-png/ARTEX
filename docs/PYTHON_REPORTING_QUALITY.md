@@ -14,11 +14,15 @@ helpers:
   Markdown headings.
 - Caps inline detailed reports by UTF-8 bytes, sanitizes invalid surrogate text,
   and closes an open fenced code block before the truncation notice.
+- Detects unsupported absolute claims in CommonMark prose (100% secure/safe,
+  unhackable, fully compliant, zero-day) while excluding quoted text, code, HTML,
+  blockquotes and autolinks; it recognizes negation, advice/goal wording and
+  public advisory references before rejecting.
 - Chooses an evidence fence longer than all backtick runs in the evidence body.
 
 This is not yet the full Go report package. It intentionally does not claim to
-port the task Markdown renderer, Markdown AST heading reindentation, unsupported
-absolute-claim checks, coverage residual renderer, findings Markdown/CSV exports,
+port the task Markdown renderer, Markdown AST heading reindentation, coverage
+residual renderer, findings Markdown bulk export,
 safe ZIP naming, traffic evidence attachments, or archived aggregates. Those
 features need their own parity tests, especially where Markdown input is
 untrusted.
