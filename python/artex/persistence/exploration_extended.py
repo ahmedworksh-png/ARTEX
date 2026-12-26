@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from secrets import token_hex
 from typing import Any
 
@@ -43,6 +46,61 @@ class Edge:
     relation: str
     destination_id: int
 
+
+
+
+_RFC3339_TIMESTAMP = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
+)
+
+
+def normalize_intent_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize not_before while retaining nanosecond precision from Go inputs."""
+    normalized = dict(payload)
+    normalized.pop("not_before_unix", None)
+    if "not_before" not in payload:
+        return normalized
+    raw = payload["not_before"]
+    if not isinstance(raw, str):
+        raise ValueError("not_before must be an RFC3339 timestamp with timezone")
+    match = _RFC3339_TIMESTAMP.fullmatch(raw)
+    if match is None:
+        raise ValueError("not_before must be an RFC3339 timestamp with timezone")
+    _base, fraction, _zone = match.groups()
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(
+            "not_before must be an RFC3339 timestamp with timezone"
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("not_before must be an RFC3339 timestamp with timezone")
+    parsed_utc = parsed.astimezone(timezone.utc)
+    normalized["not_before"] = (
+        parsed_utc.strftime("%Y-%m-%dT%H:%M:%S")
+        + (("." + fraction.rstrip("0")) if fraction and fraction.rstrip("0") else "")
+        + "Z"
+    )
+    whole_seconds = math.floor(parsed_utc.timestamp())
+    normalized["not_before_unix"] = whole_seconds + int(
+        bool(fraction and any(digit != "0" for digit in fraction))
+    )
+    return normalized
+
+
+def collect_kind_pages(fetch: Any) -> tuple[Node, ...]:
+    """Collect all newest-first pages while refusing a non-advancing cursor."""
+    output: list[Node] = []
+    before = 0
+    while True:
+        page, more = fetch(before)
+        output.extend(page)
+        if not more or not page:
+            return tuple(output)
+        next_before = page[-1].id
+        if next_before <= 0 or (before > 0 and next_before >= before):
+            return tuple(output)
+        before = next_before
 
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
@@ -460,4 +518,154 @@ class ExplorationStore(_ExplorationStore):
                 f"intent {intent_id} is no longer in the running state"
             )
         raise IntentClaimLost(f"blocked result write for intent {intent_id} rejected")
+    async def add_intent(
+        self,
+        payload: dict[str, Any],
+        priority: int,
+        anchors: tuple[int, ...] | list[int] = (),
+        origin: str = "",
+    ) -> int:
+        normalized = normalize_intent_schedule(payload)
+        return await self.add_node(
+            "intent", normalized, priority, "open", origin or "planner", anchors
+        )
+
+    async def add_goal(self, payload: dict[str, Any], origin: str = "") -> int:
+        return await self.add_node("goal", payload, 0, "open", origin)
+
+    async def origin_fact_id(self) -> int:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """SELECT id FROM exploration_nodes
+                   WHERE exploration_id=$1 AND kind='fact' AND state='origin'
+                   ORDER BY id LIMIT 1""",
+                self.exploration_id,
+            )
+        return int(value) if value is not None else 0
+
+    async def has_active_intent(self) -> bool:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM exploration_nodes
+                   WHERE exploration_id=$1 AND kind='intent'
+                     AND state IN ('open','running','paused'))""",
+                self.exploration_id,
+            )
+        return bool(value)
+
+    async def has_open_goal(self) -> bool:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM exploration_nodes
+                   WHERE exploration_id=$1 AND kind='goal' AND state='open')""",
+                self.exploration_id,
+            )
+        return bool(value)
+
+    async def open_goal_fingerprint(self) -> str:
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT id FROM exploration_nodes
+                   WHERE exploration_id=$1 AND kind='goal' AND state='open'
+                   ORDER BY id""",
+                self.exploration_id,
+            )
+        return ",".join(str(int(row[0])) for row in rows)
+
+    async def frontier(self, limit: int = 0) -> tuple[Node, ...]:
+        if limit <= 0:
+            limit = 50
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"""SELECT {_NODE_COLUMNS} FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent' AND state='open'
+                    ORDER BY priority DESC, id ASC LIMIT $2""",
+                self.exploration_id, limit,
+            )
+        return tuple(_node_from_row(row) for row in rows)
+
+    async def frontier_after(
+        self, after_priority: int, after_id: int, limit: int = 0
+    ) -> tuple[Node, ...]:
+        if limit <= 0:
+            limit = 50
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"""SELECT {_NODE_COLUMNS} FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent' AND state='open'
+                      AND (priority < $2 OR (priority = $2 AND id > $3))
+                    ORDER BY priority DESC, id ASC LIMIT $4""",
+                self.exploration_id, after_priority, after_id, limit,
+            )
+        return tuple(_node_from_row(row) for row in rows)
+
+    async def ready_frontier(self, limit: int = 0) -> tuple[Node, ...]:
+        if limit <= 0:
+            limit = 50
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"""SELECT {_NODE_COLUMNS} FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent' AND state='open'
+                      AND {_INTENT_READY_SQL}
+                    ORDER BY priority DESC, id ASC LIMIT $2""",
+                self.exploration_id, limit,
+            )
+        return tuple(_node_from_row(row) for row in rows)
+
+    async def ready_frontier_after(
+        self, after_priority: int, after_id: int, limit: int = 0
+    ) -> tuple[Node, ...]:
+        if limit <= 0:
+            limit = 50
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"""SELECT {_NODE_COLUMNS} FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent' AND state='open'
+                      AND {_INTENT_READY_SQL}
+                      AND (priority < $2 OR (priority = $2 AND id > $3))
+                    ORDER BY priority DESC, id ASC LIMIT $4""",
+                self.exploration_id, after_priority, after_id, limit,
+            )
+        return tuple(_node_from_row(row) for row in rows)
+
+    async def count_ready_intents(self) -> int:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                f"""SELECT count(*) FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent' AND state='open'
+                      AND {_INTENT_READY_SQL}""",
+                self.exploration_id,
+            )
+        return int(value or 0)
+
+    async def has_runnable_or_running_intent(self) -> bool:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                f"""SELECT EXISTS(SELECT 1 FROM exploration_nodes
+                    WHERE exploration_id=$1 AND kind='intent'
+                      AND (state='running' OR
+                           (state='open' AND {_INTENT_READY_SQL})))""",
+                self.exploration_id,
+            )
+        return bool(value)
+
+    async def list_all_by_kind(self, kind: str, page_size: int = 0) -> tuple[Node, ...]:
+        if page_size <= 0:
+            page_size = 300
+
+        async def fetch(before: int) -> tuple[tuple[Node, ...], bool]:
+            return await self.list_by_kind_page(kind, before=before, limit=page_size)
+
+        collected: list[Node] = []
+        before = 0
+        while True:
+            page, more = await fetch(before)
+            collected.extend(page)
+            if not more or not page:
+                return tuple(collected)
+            next_before = page[-1].id
+            if next_before <= 0 or (before > 0 and next_before >= before):
+                return tuple(collected)
+            before = next_before
+
 
