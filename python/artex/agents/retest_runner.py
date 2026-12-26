@@ -24,6 +24,10 @@ from artex.transcripts import Store as TranscriptStore
 
 EventCallback = Callable[[AgentEvent], Any | Awaitable[Any]]
 SessionFactory = Callable[..., Any]
+ToolScope = Callable[
+    [ToolRegistry, int, str],
+    ToolRegistry | Awaitable[ToolRegistry],
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,9 +60,15 @@ class CleanRoomRetestRunner:
         traffic_enabled: bool = False,
         on_event: EventCallback | None = None,
         session_factory: SessionFactory | None = None,
+        scope_tools: ToolScope | None = None,
     ) -> None:
         if not isinstance(browser_mcp_name, str) or not browser_mcp_name.strip():
             raise ValueError("browser_mcp_name must be non-empty")
+        if not callable(scope_tools):
+            raise ValueError(
+                "scope_tools is required: clean-room network tools must inherit "
+                "the source task's operator-approved egress and sandbox policy"
+            )
         self.database = database
         self.provider = provider
         self.tools = tools
@@ -72,6 +82,7 @@ class CleanRoomRetestRunner:
         self.traffic_enabled = bool(traffic_enabled)
         self.on_event = on_event
         self.session_factory = session_factory or PersistentAgentSession.create
+        self.scope_tools = scope_tools
 
     async def _emit(self, event: AgentEvent) -> None:
         if self.on_event is None:
@@ -112,6 +123,16 @@ class CleanRoomRetestRunner:
         except Exception as exc:
             meta_error = "the finding metadata could not be read: " + str(exc)
 
+        raw_task_id = getattr(finding, "task_id", None) if finding is not None else None
+        if (
+            isinstance(raw_task_id, bool)
+            or not isinstance(raw_task_id, int)
+            or raw_task_id <= 0
+        ):
+            meta_error = meta_error or (
+                "the source finding has no valid task ownership; refusing to start a clean-room session"
+            )
+
         traffic_store = self.database.finding_traffic_store()
         bindings = ()
         try:
@@ -143,9 +164,45 @@ class CleanRoomRetestRunner:
         try:
             self.registry.register(conversation_id, room)
             registered = True
+            if meta_error:
+                await retest_store.finish(retest.id, "failed", meta_error)
+                judgement = await self.registry.finish(
+                    conversation_id,
+                    retest_store,
+                    traffic_enabled=self.traffic_enabled,
+                    replay_probe=self.replay_probe,
+                )
+                registered = False
+                terminal = Terminal(
+                    reason=TerminalReason.MODEL_ERROR,
+                    text="clean-room retest refused before agent start",
+                    error=RuntimeError(meta_error),
+                )
+                event = AgentEvent(kind=EventKind.RESULT, terminal=terminal)
+                events.append(event)
+                await self._emit(event)
+                return CleanRoomExecution(
+                    conversation_id=conversation_id,
+                    retest_id=retest.id,
+                    finding_id=retest.finding_id,
+                    session_id="",
+                    terminal=terminal,
+                    judgement=judgement,
+                    events=tuple(events),
+                )
+
+            scoped_tools = self.scope_tools(
+                self.tools,
+                raw_task_id,
+                f"retest-{conversation_id}",
+            )
+            if inspect.isawaitable(scoped_tools):
+                scoped_tools = await scoped_tools
+            if not isinstance(scoped_tools, ToolRegistry):
+                raise TypeError("scope_tools must return ToolRegistry")
             bound_tools = self.registry.bind_retest_tools(
                 conversation_id,
-                self.tools,
+                scoped_tools,
                 retest_store,
                 self.blob_store,
                 browser_mcp_name=self.browser_mcp_name,
