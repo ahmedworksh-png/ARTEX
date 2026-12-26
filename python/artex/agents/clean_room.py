@@ -228,3 +228,145 @@ class CleanRoomRun:
             ),
         }
 
+
+    def opening(self, name: str, tool_input: Any) -> None:
+        if name not in CLEAN_ROOM_NAV_TOOLS:
+            return
+        if isinstance(tool_input, str):
+            try:
+                tool_input = json.loads(tool_input)
+            except json.JSONDecodeError:
+                tool_input = {}
+        raw = str(tool_input.get("url", "") if isinstance(tool_input, dict) else "").strip()
+        if raw:
+            parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+            if parsed.scheme.lower() not in {"http", "https"}:
+                raise ValueError("a clean-room session opens http and https pages only")
+        self.on_target = False
+
+    def url_on_target(self, raw_url: str) -> bool:
+        hostname = _host(raw_url)
+        return bool(hostname and hostname in self.hosts)
+
+    def observe(self, name: str, output: str) -> None:
+        if name != CLEAN_ROOM_CONSOLE_TOOL:
+            page_url = clean_room_browser_page_url(output)
+            if page_url is not None:
+                self.on_target = self.url_on_target(page_url)
+            elif name in CLEAN_ROOM_NAV_TOOLS:
+                self.on_target = False
+
+        marker = re.escape(self.marker)
+        if name == CLEAN_ROOM_CONSOLE_TOOL:
+            pattern = rf"(?m)^\[LOG\] {marker} @ "
+        else:
+            pattern = (
+                rf'(?m)^- \["(?:alert|confirm|prompt)" dialog with message '
+                rf'"{marker}"\]: can be handled by '
+            )
+        if re.search(pattern, output or "") and self.on_target:
+            self.seen = True
+
+    async def judge(
+        self,
+        *,
+        status: str,
+        verdict: str,
+        summary: str,
+        error: str = "",
+        traffic_enabled: bool,
+        replay_probe: ReplayProbe | None,
+        owner: str,
+        timed_out: bool = False,
+    ) -> CleanRoomJudgement:
+        """Check the agent verdict against server-observed replay/browser signals."""
+        if timed_out:
+            return CleanRoomJudgement(False, "clean-room retest timed out")
+        if self.meta_error:
+            return CleanRoomJudgement(False, self.meta_error)
+        if status != "completed":
+            return CleanRoomJudgement(False, error or f"retest ended with status {status}")
+        if verdict != "reproduced":
+            return CleanRoomJudgement(False, f"{verdict}: {summary}".strip(": "))
+
+        unchecked: list[str] = []
+        replayed = False
+        if not traffic_enabled:
+            unchecked.append("traffic capture was off, so the request was not looked up")
+        else:
+            if replay_probe is None:
+                return CleanRoomJudgement(
+                    False,
+                    "traffic capture is enabled but session replay attribution is unavailable",
+                )
+            for binding in self.proof_exchanges:
+                snapshot = binding.snapshot
+                try:
+                    result = replay_probe(
+                        snapshot.method,
+                        snapshot.url,
+                        owner,
+                        self.started_at,
+                    )
+                    replayed = bool(await result) if inspect.isawaitable(result) else bool(result)
+                except Exception as exc:
+                    return CleanRoomJudgement(
+                        False,
+                        "the recorded traffic could not be read: " + str(exc),
+                    )
+                if replayed:
+                    break
+            if not replayed:
+                return CleanRoomJudgement(
+                    False,
+                    "the session reported a reproduction, but no such request was recorded while it ran",
+                )
+
+        marker_seen: bool | None = None
+        if self.in_browser:
+            if not self.browser_available:
+                unchecked.append("no browser was available to see the script run")
+            elif not self.seen:
+                return CleanRoomJudgement(
+                    False,
+                    "the session reported a reproduction, but its marker was not seen running in the browser",
+                    replayed=replayed,
+                    browser_marker_seen=False,
+                    unchecked=tuple(unchecked),
+                )
+            else:
+                marker_seen = True
+
+        return CleanRoomJudgement(
+            True,
+            "; ".join(unchecked),
+            replayed=replayed,
+            browser_marker_seen=marker_seen,
+            unchecked=tuple(unchecked),
+        )
+
+    async def settle(
+        self,
+        retest_store: Any,
+        retest_id: int,
+        judgement: CleanRoomJudgement,
+    ) -> bool:
+        """Persist the server's judgement, never the agent's verdict by itself."""
+        return await retest_store.settle_clean_room(
+            retest_id,
+            judgement.confirmed,
+            judgement.detail,
+        )
+
+
+__all__ = [
+    "CLEAN_ROOM_BODY_BYTES",
+    "CLEAN_ROOM_HEAD_BYTES",
+    "CLEAN_ROOM_TOOLS",
+    "CleanRoomJudgement",
+    "CleanRoomRun",
+    "clean_room_browser_page_url",
+    "clean_room_runs_script",
+    "finding_runs_in_browser",
+    "new_clean_room_marker",
+]
