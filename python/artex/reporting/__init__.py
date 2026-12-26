@@ -20,6 +20,10 @@ from artex.reporting.finding_markdown import (
     findings_markdown,
     single_finding_markdown,
 )
+from artex.reporting.archive import (
+    build_findings_evidence_zip,
+    findings_evidence_zip,
+)
 from artex.reporting.task import (
     CoverageCompleteness,
     CoverageGap,
@@ -75,6 +79,8 @@ __all__ = [
     "MAX_FINDING_FILENAME_BASE_BYTES",
     "csv_cell",
     "finding_filename",
+    "build_findings_evidence_zip",
+    "findings_evidence_zip",
     "finding_traffic_markdown",
     "findings_markdown",
     "single_finding_markdown",
