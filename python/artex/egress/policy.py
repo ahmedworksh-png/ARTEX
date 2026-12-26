@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Iterable, Sequence
 from urllib.parse import urlsplit
 
-_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DOMAIN_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 _DENY_DOMAIN_ALLOWED = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-._")
 
 NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
@@ -321,8 +321,8 @@ def _parse_deny_rule(rule: DenyRule) -> _ParsedDeny:
             address = ipaddress.ip_address(pattern.split("%", 1)[0])
         except ValueError as exc:
             raise ValueError(f"invalid deny IP {pattern!r}") from exc
-        if isinstance(address, ipaddress.IPv6Address) and address.scope_id:
-            address = ipaddress.IPv6Address(int(address))
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
         return _ParsedDeny(rule.kind, str(address), address=address)
     if rule.kind == "cidr":
         network = _unmap_network(_prefix(pattern))
