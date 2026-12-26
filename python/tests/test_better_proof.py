@@ -87,17 +87,17 @@ def test_evidence_url_host_normalizes_case_and_port():
 
 def test_answered_by_host_requires_response_and_rejects_callback_receipts():
     hosts = {"target.local": True, ".corp.test": True}
-    assert answered_by_host(_binding("p", "proof"), hosts)
+    assert answered_by_host(_binding("p", "proof").snapshot, hosts)
     assert answered_by_host(
-        _binding("sub", "proof", url="https://api.corp.test/a"),
+        _binding("sub", "proof", url="https://api.corp.test/a").snapshot,
         hosts,
     )
     assert not answered_by_host(
-        _binding("wrong", "proof", url="https://xtarget.local/a"),
+        _binding("wrong", "proof", url="https://xtarget.local/a").snapshot,
         hosts,
     )
     assert not answered_by_host(
-        _binding("no-response", "proof", status=0),
+        _binding("no-response", "proof", status=0).snapshot,
         hosts,
     )
     assert not answered_by_host(
@@ -107,7 +107,7 @@ def test_answered_by_host_requires_response_and_rejects_callback_receipts():
             method="POST",
             url="https://target.local/callback",
             status=202,
-        ),
+        ).snapshot,
         hosts,
     )
 
