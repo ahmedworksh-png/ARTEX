@@ -347,3 +347,29 @@ class FindingTrafficStore:
                 )
 
         return tuple(staged)
+
+
+    async def export_findings_zip(
+        self,
+        findings: Sequence[Any],
+        source_store: EvidenceBlobStore,
+        destination: str,
+        generated_at: datetime,
+    ) -> bytes:
+        """Build a standalone ZIP from one locked metadata/body snapshot."""
+        staged = await self.stage_findings_export(
+            findings,
+            source_store,
+            destination,
+            copy_bodies=True,
+        )
+        from artex.reporting.archive import findings_evidence_zip
+
+        export_store = EvidenceBlobStore(destination)
+        return await asyncio.to_thread(
+            findings_evidence_zip,
+            staged,
+            destination,
+            generated_at,
+            body_opener=export_store.zip_body_opener,
+        )
