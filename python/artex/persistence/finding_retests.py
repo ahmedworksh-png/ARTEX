@@ -1,0 +1,537 @@
+"""Finding retest persistence with atomic creation, verdicts and completion effects."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
+from artex.persistence.traffic_locks import (
+    FindingNotFoundError,
+    lock_finding_evidence_tx,
+)
+
+FINDING_RETEST_AGENT_KEY = "retester"
+RETEST_VERDICTS = frozenset({"", "reproduced", "fixed", "inconclusive"})
+RETEST_ACTIVE_STATUSES = frozenset({"pending", "running"})
+RETEST_TERMINAL_STATUSES = frozenset({"completed", "failed", "stopped"})
+RETEST_NOTE_SUMMARY_RUNES = 200
+MAX_NEGATIVE_CONTROL_RUNES = 4_000
+MAX_RETEST_SUMMARY_BYTES = 16_000
+MAX_RETEST_EVIDENCE_BYTES = 128_000
+
+
+class FindingRetestError(RuntimeError):
+    """Finding retest operation failed."""
+
+
+class RetestNegativeControlRequired(FindingRetestError):
+    """A conclusive reproduced/fixed verdict requires an equivalent negative control."""
+
+
+class RetestNotRunning(FindingRetestError):
+    """The retest is not currently running or has already been sealed."""
+
+
+@dataclass(frozen=True, slots=True)
+class RetestConversation:
+    id: int
+    agent_key: str
+    title: str
+    target_gate: bool
+    created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FindingRetest:
+    id: int
+    finding_id: int
+    conversation_id: int | None
+    status: str
+    verdict: str
+    notes: str
+    summary: str
+    evidence: str
+    error: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    snapshot: Any = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveFindingRetest:
+    id: int
+    finding_id: int
+    conversation_id: int
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class CreateFindingRetestResult:
+    retest: FindingRetest
+    conversation: RetestConversation | None
+    created: bool
+
+
+_RETEST_COLUMNS = """
+id,finding_id,conversation_id,status,verdict,notes,summary,evidence,error,
+created_at,started_at,finished_at
+"""
+
+
+def _value(row: Any, key: str, default: Any = None) -> Any:
+    if row is None:
+        return default
+    try:
+        return row[key]
+    except (KeyError, TypeError, IndexError):
+        return getattr(row, key, default)
+
+
+def _affected_rows(status: str) -> int:
+    try:
+        return int(status.rsplit(" ", 1)[-1])
+    except (AttributeError, ValueError, IndexError):
+        return 0
+
+
+def _decode_json(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (str, bytes, bytearray)):
+        return json.loads(value)
+    return value
+
+
+def _retest(row: Any, *, snapshot: Any = None) -> FindingRetest:
+    raw_conversation = _value(row, "conversation_id")
+    return FindingRetest(
+        id=int(_value(row, "id", 0)),
+        finding_id=int(_value(row, "finding_id", 0)),
+        conversation_id=(
+            int(raw_conversation) if raw_conversation is not None else None
+        ),
+        status=str(_value(row, "status", "") or ""),
+        verdict=str(_value(row, "verdict", "") or ""),
+        notes=str(_value(row, "notes", "") or ""),
+        summary=str(_value(row, "summary", "") or ""),
+        evidence=str(_value(row, "evidence", "") or ""),
+        error=str(_value(row, "error", "") or ""),
+        created_at=_value(row, "created_at"),
+        started_at=_value(row, "started_at"),
+        finished_at=_value(row, "finished_at"),
+        snapshot=_decode_json(snapshot) if snapshot is not None else None,
+    )
+
+
+def _conversation(row: Any) -> RetestConversation:
+    return RetestConversation(
+        id=int(_value(row, "id", 0)),
+        agent_key=str(_value(row, "agent_key", "") or ""),
+        title=str(_value(row, "title", "") or ""),
+        target_gate=bool(_value(row, "target_gate", False)),
+        created_at=_value(row, "created_at"),
+    )
+
+
+def _truncate_runes(value: str, limit: int) -> str:
+    value = value.strip()
+    if len(value) <= limit:
+        return value
+    return value[:limit] + "…"
+
+
+def _initial_message(finding_id: int, notes: str) -> str:
+    message = (
+        f"Please retest vulnerability #{finding_id}. First call "
+        "get_finding_retest_context to read the original evidence and constraints "
+        "associated with this conversation, then perform targeted verification, "
+        "and finally call record_finding_retest_result to save the conclusion."
+    )
+    if notes:
+        message += "\n\nAdditional notes for this retest:\n" + notes
+    return message
+
+
+class FindingRetestStore:
+    """Persistence API for the Go finding_retests lifecycle, without agent runtime."""
+
+    def __init__(self, database: Any) -> None:
+        self.database = database
+
+    async def create(
+        self,
+        finding_id: int,
+        notes: str = "",
+    ) -> CreateFindingRetestResult:
+        if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
+            raise ValueError("finding_id must be a positive integer")
+        if not isinstance(notes, str):
+            raise TypeError("notes must be a string")
+        normalized_notes = notes.strip()
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            await lock_finding_evidence_tx(connection, finding_id, None)
+            source = await connection.fetchrow(
+                """
+                SELECT
+                    COALESCE(NULLIF(f.name,''),NULLIF(f.vulnclass,''),'Uncategorized') AS title,
+                    jsonb_build_object(
+                        'finding',to_jsonb(f),
+                        'assets',COALESCE((
+                            SELECT jsonb_agg(to_jsonb(a))
+                            FROM assets a
+                            WHERE f.asset_ids @> to_jsonb(ARRAY[a.id])
+                        ),'[]'::jsonb),
+                        'constraints',COALESCE((
+                            SELECT jsonb_agg(to_jsonb(c))
+                            FROM task_constraints c
+                            JOIN tasks t ON t.exploration_id=c.exploration_id
+                            WHERE t.id=f.task_id
+                        ),'[]'::jsonb)
+                    ) AS snapshot
+                FROM findings f
+                WHERE f.id=$1
+                """,
+                finding_id,
+            )
+            if source is None:
+                raise FindingNotFoundError(f"finding {finding_id} does not exist")
+
+            active = await connection.fetchrow(
+                f"""
+                SELECT {_RETEST_COLUMNS}
+                FROM finding_retests
+                WHERE finding_id=$1 AND status IN ('pending','running')
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                finding_id,
+            )
+            if active is not None:
+                return CreateFindingRetestResult(
+                    retest=_retest(active),
+                    conversation=None,
+                    created=False,
+                )
+
+            title = _truncate_runes(str(_value(source, "title", "") or "Uncategorized"), 100)
+            conversation = await connection.fetchrow(
+                """
+                INSERT INTO conversations(agent_key,title,target_gate)
+                VALUES(
+                    $1,$2,
+                    COALESCE((
+                        SELECT t.target_gate
+                        FROM findings f
+                        JOIN tasks t ON t.id=f.task_id
+                        WHERE f.id=$3
+                    ),false)
+                )
+                RETURNING id,agent_key,title,target_gate,created_at
+                """,
+                FINDING_RETEST_AGENT_KEY,
+                f"Retest #{finding_id} · {title}",
+                finding_id,
+            )
+            if conversation is None:
+                raise FindingRetestError("conversation insert returned no row")
+
+            retest_row = await connection.fetchrow(
+                f"""
+                INSERT INTO finding_retests(finding_id,conversation_id,notes,snapshot)
+                VALUES($1,$2,$3,$4::jsonb)
+                RETURNING {_RETEST_COLUMNS}
+                """,
+                finding_id,
+                int(_value(conversation, "id", 0)),
+                normalized_notes,
+                json.dumps(
+                    _decode_json(_value(source, "snapshot", {})),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
+            )
+            if retest_row is None:
+                raise FindingRetestError("retest insert returned no row")
+
+            await connection.execute(
+                """
+                INSERT INTO conversation_activities(conversation_id,worker,kind,summary,detail)
+                VALUES($1,$2,'user',$3,$4)
+                """,
+                int(_value(conversation, "id", 0)),
+                FINDING_RETEST_AGENT_KEY,
+                f"Please retest vulnerability #{finding_id}",
+                _initial_message(finding_id, normalized_notes),
+            )
+            return CreateFindingRetestResult(
+                retest=_retest(retest_row, snapshot=_value(source, "snapshot")),
+                conversation=_conversation(conversation),
+                created=True,
+            )
+
+    async def list_for_finding(self, finding_id: int) -> tuple[FindingRetest, ...]:
+        if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
+            raise ValueError("finding_id must be a positive integer")
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"""
+                SELECT {_RETEST_COLUMNS}
+                FROM finding_retests
+                WHERE finding_id=$1
+                ORDER BY id DESC
+                """,
+                finding_id,
+            )
+        return tuple(_retest(row) for row in rows)
+
+    async def list_active(self) -> tuple[ActiveFindingRetest, ...]:
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT id,finding_id,conversation_id,status
+                FROM finding_retests
+                WHERE status IN ('pending','running') AND conversation_id IS NOT NULL
+                ORDER BY id
+                """
+            )
+        return tuple(
+            ActiveFindingRetest(
+                id=int(_value(row, "id", 0)),
+                finding_id=int(_value(row, "finding_id", 0)),
+                conversation_id=int(_value(row, "conversation_id", 0)),
+                status=str(_value(row, "status", "") or ""),
+            )
+            for row in rows
+        )
+
+    async def for_conversation(self, conversation_id: int) -> FindingRetest | None:
+        if isinstance(conversation_id, bool) or not isinstance(conversation_id, int) or conversation_id <= 0:
+            raise ValueError("conversation_id must be a positive integer")
+        async with self.database.acquire() as connection:
+            row = await connection.fetchrow(
+                f"""
+                SELECT {_RETEST_COLUMNS},snapshot
+                FROM finding_retests
+                WHERE conversation_id=$1
+                """,
+                conversation_id,
+            )
+        if row is None:
+            return None
+        return _retest(row, snapshot=_value(row, "snapshot"))
+
+    async def fail_pending_for_conversation(
+        self,
+        conversation_id: int,
+        reason: str,
+    ) -> int:
+        if isinstance(conversation_id, bool) or not isinstance(conversation_id, int) or conversation_id <= 0:
+            return 0
+        if not isinstance(reason, str):
+            raise TypeError("reason must be a string")
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """
+                UPDATE finding_retests
+                SET status='failed',error=$2,finished_at=now()
+                WHERE conversation_id=$1 AND status IN ('pending','running')
+                """,
+                conversation_id,
+                reason,
+            )
+        return _affected_rows(status)
+
+    async def start(self, retest_id: int) -> bool:
+        if isinstance(retest_id, bool) or not isinstance(retest_id, int) or retest_id <= 0:
+            raise ValueError("retest_id must be a positive integer")
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """
+                UPDATE finding_retests
+                SET status='running',started_at=now()
+                WHERE id=$1 AND status='pending'
+                """,
+                retest_id,
+            )
+        return _affected_rows(status) == 1
+
+    async def record_result(
+        self,
+        conversation_id: int,
+        verdict: str,
+        summary: str,
+        evidence: str,
+        negative_control: str = "",
+    ) -> None:
+        if isinstance(conversation_id, bool) or not isinstance(conversation_id, int) or conversation_id <= 0:
+            raise ValueError("conversation_id must be a positive integer")
+        if verdict not in {"reproduced", "fixed", "inconclusive"}:
+            raise ValueError("verdict must be reproduced / fixed / inconclusive")
+        if not isinstance(summary, str) or not isinstance(evidence, str) or not isinstance(negative_control, str):
+            raise TypeError("summary, evidence and negative_control must be strings")
+        summary = summary.strip()
+        evidence = evidence.strip()
+        negative_control = negative_control.strip()
+        if not summary or not evidence:
+            raise ValueError(
+                "summary and evidence must not be empty; describe the actual checks and the blocking reason"
+            )
+        if not negative_control and verdict != "inconclusive":
+            raise RetestNegativeControlRequired(
+                "negative_control is required for a reproduced or fixed verdict"
+            )
+        if len(negative_control) > MAX_NEGATIVE_CONTROL_RUNES:
+            raise ValueError(
+                f"negative_control exceeds maximum length of {MAX_NEGATIVE_CONTROL_RUNES} characters"
+            )
+        if negative_control:
+            evidence += "\n\n### Equivalent negative control\n" + negative_control
+        if len(summary.encode("utf-8")) > MAX_RETEST_SUMMARY_BYTES or len(evidence.encode("utf-8")) > MAX_RETEST_EVIDENCE_BYTES:
+            raise ValueError("retest conclusion is too long (summary ≤ 16KB, evidence ≤ 128KB)")
+
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """
+                UPDATE finding_retests
+                SET verdict=$2,summary=$3,evidence=$4
+                WHERE conversation_id=$1
+                  AND status='running'
+                  AND (
+                      verdict=''
+                      OR (verdict=$2 AND summary=$3 AND evidence=$4)
+                  )
+                """,
+                conversation_id,
+                verdict,
+                summary,
+                evidence,
+            )
+        if _affected_rows(status) == 0:
+            raise RetestNotRunning(
+                "this retest has ended or has not started; start a new retest from the finding details"
+            )
+
+    async def finish(
+        self,
+        retest_id: int,
+        status: str,
+        reason: str = "",
+    ) -> None:
+        if isinstance(retest_id, bool) or not isinstance(retest_id, int) or retest_id <= 0:
+            raise ValueError("retest_id must be a positive integer")
+        if status not in RETEST_TERMINAL_STATUSES:
+            raise ValueError("invalid terminal retest status")
+        if not isinstance(reason, str):
+            raise TypeError("reason must be a string")
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            owner = await connection.fetchrow(
+                "SELECT finding_id FROM finding_retests WHERE id=$1",
+                retest_id,
+            )
+            if owner is None:
+                return
+            finding_id = int(_value(owner, "finding_id", 0))
+            try:
+                await lock_finding_evidence_tx(connection, finding_id, None)
+            except FindingNotFoundError:
+                return
+
+            row = await connection.fetchrow(
+                """
+                UPDATE finding_retests
+                SET status=CASE
+                        WHEN $2='completed' AND verdict='' THEN 'failed'
+                        ELSE $2
+                    END,
+                    error=CASE
+                        WHEN $2='completed' AND verdict=''
+                        THEN 'Agent did not save the retest conclusion; review the conversation and retest again'
+                        ELSE $3
+                    END,
+                    finished_at=now()
+                WHERE id=$1 AND status IN ('pending','running')
+                RETURNING status,verdict,summary,finding_id
+                """,
+                retest_id,
+                status,
+                reason,
+            )
+            if row is None:
+                return
+            final_status = str(_value(row, "status", "") or "")
+            verdict = str(_value(row, "verdict", "") or "")
+            summary = str(_value(row, "summary", "") or "")
+            if final_status == "completed" and verdict in {"reproduced", "fixed"}:
+                note = (
+                    f"retest #{retest_id}: {verdict} ({_truncate_runes(summary, RETEST_NOTE_SUMMARY_RUNES)}); "
+                    "verification unchanged: a retest verdict alone is not S1 proof "
+                    "(no bound proof traffic, POE level or verbatim quote recorded), "
+                    "verify with update_finding_report"
+                )
+                await connection.execute(
+                    """
+                    UPDATE findings
+                    SET verification_note=$2
+                    WHERE id=$1
+                      AND verification_status IN ('unverified','not_assessed','blocked')
+                    """,
+                    finding_id,
+                    note,
+                )
+
+            if final_status == "completed" and verdict == "fixed":
+                from artex.persistence.triage import _status_one_tx
+
+                await _status_one_tx(
+                    connection,
+                    self.database,
+                    finding_id,
+                    "fixed",
+                    (),
+                )
+            if final_status == "completed":
+                from artex.persistence.lessons import sync_lessons_for_findings_tx
+
+                await sync_lessons_for_findings_tx(connection, (finding_id,))
+
+    async def recover_interrupted(self) -> int:
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """
+                UPDATE finding_retests
+                SET status='stopped',
+                    error='Server restarted; the retest was interrupted, please start it again',
+                    finished_at=now()
+                WHERE status IN ('pending','running')
+                """
+            )
+        return _affected_rows(status)
+
+
+__all__ = [
+    "ActiveFindingRetest",
+    "CreateFindingRetestResult",
+    "FindingRetest",
+    "FindingRetestError",
+    "FindingRetestStore",
+    "RetestConversation",
+    "RetestNegativeControlRequired",
+    "RetestNotRunning",
+    "FINDING_RETEST_AGENT_KEY",
+    "MAX_NEGATIVE_CONTROL_RUNES",
+    "MAX_RETEST_EVIDENCE_BYTES",
+    "MAX_RETEST_SUMMARY_BYTES",
+]
