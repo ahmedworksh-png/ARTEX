@@ -4,8 +4,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from artex.persistence.exploration import Node
-
 
 def _compile(pattern: str) -> re.Pattern[str]:
     # Go regexp's Perl character classes are ASCII. Unicode whitespace is
@@ -142,7 +140,7 @@ def is_negative_statement_for(text: str, root_only: bool = False) -> bool:
     return negative
 
 
-def capability_goal_refusal(goal: Node, evidence: Node) -> str:
+def capability_goal_refusal(goal: Any, evidence: Any) -> str:
     """Return the original refusal text when evidence does not meet a capability goal.
 
     An empty string means this additional capability check has no objection;
