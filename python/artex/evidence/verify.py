@@ -12,10 +12,13 @@ import os
 import re
 import stat
 import struct
+import sys
+import threading
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from json.scanner import py_make_scanner
 from typing import Any, BinaryIO
 
 from artex.evidence.snapshot import traffic_snapshot_id
@@ -23,6 +26,7 @@ from artex.evidence.snapshot import traffic_snapshot_id
 MAX_ENTRIES_CEILING = 65_534
 MAX_FAILURES = 100
 MAX_JSON_DEPTH = 10_000
+_JSON_PARSE_LOCK = threading.RLock()
 DIR_BYTES_PER_ENTRY = 512
 EVIDENCE_FILES = (
     "manifest.json",
@@ -311,15 +315,47 @@ def _validate_time_field(obj: dict[str, Any], key: str) -> None:
         raise ValueError(f"manifest field {key} must be an RFC3339 timestamp") from exc
 
 
+def _loads_bounded_json(raw: bytes) -> Any:
+    """Decode JSON with the same 10,000-level bound as Go's encoding/json."""
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("manifest is not valid JSON") from exc
+
+    def reject_constant(value: str) -> Any:
+        raise ValueError(f"manifest is not valid JSON: invalid constant {value}")
+
+    with _JSON_PARSE_LOCK:
+        previous_limit = sys.getrecursionlimit()
+        try:
+            # The stdlib C scanner has a fixed ~1,000-level recursion ceiling.
+            # Its pure-Python scanner respects the interpreter's configured
+            # limit, so we can safely match Go's 10,000-level contract here.
+            if previous_limit < MAX_JSON_DEPTH * 3 + 100:
+                sys.setrecursionlimit(MAX_JSON_DEPTH * 3 + 100)
+            decoder = json.JSONDecoder(
+                object_pairs_hook=_object_pairs,
+                parse_constant=reject_constant,
+            )
+            decoder.scan_once = py_make_scanner(decoder)
+            value, end = decoder.raw_decode(source)
+            if source[end:].strip():
+                raise ValueError("manifest has data after the JSON object")
+            return value
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+            raise ValueError("manifest is not valid JSON") from exc
+        finally:
+            if sys.getrecursionlimit() != previous_limit:
+                sys.setrecursionlimit(previous_limit)
+
+
 def _parse_manifest(raw: bytes) -> tuple[dict[str, Any], dict[str, Any], bool]:
     if _json_depth(raw) > MAX_JSON_DEPTH:
         raise ValueError(f"manifest exceeds the JSON nesting limit of {MAX_JSON_DEPTH}")
     try:
-        top = json.loads(raw, object_pairs_hook=_object_pairs)
+        top = _loads_bounded_json(raw)
     except _DuplicateJSONKey:
         raise
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
-        raise ValueError("manifest is not valid JSON") from exc
     if not isinstance(top, dict):
         raise ValueError("manifest is not a JSON object")
     _classify_keys(top, _MANIFEST_KEYS, _MANIFEST_REQUIRED, "manifest")
@@ -351,6 +387,8 @@ def _parse_manifest(raw: bytes) -> tuple[dict[str, Any], dict[str, Any], bool]:
     for key in ("captured_at", "status", "req_len", "resp_len"):
         if key in snap:
             value = snap[key]
+            if value is None:
+                continue
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"snapshot field {key} must be an integer")
             if value < -(1 << 63) or value > (1 << 63) - 1:
