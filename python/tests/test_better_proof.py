@@ -97,7 +97,12 @@ def test_answered_by_host_requires_response_and_rejects_callback_receipts():
         hosts,
     )
     assert not answered_by_host(
-        _binding("no-response", "proof", status=0).snapshot,
+        _binding(
+            "no-response",
+            "proof",
+            status=0,
+            response_head="not an HTTP status line\\n",
+        ).snapshot,
         hosts,
     )
     assert not answered_by_host(
