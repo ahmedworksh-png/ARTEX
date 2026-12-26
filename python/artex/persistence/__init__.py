@@ -11,6 +11,7 @@ from artex.persistence.exploration import (
     Node,
     TaskLaunchOptions,
 )
+from artex.persistence.egress import EgressError, ScopeEgress, TaskEgressStore
 from artex.persistence.exploration_extended import (
     Edge,
     ExplorationStore,
@@ -37,6 +38,9 @@ __all__ = [
     "Database",
     "DatabaseOpenError",
     "Edge",
+    "EgressError",
+    "ScopeEgress",
+    "TaskEgressStore",
     "IntentClaimLost",
     "IntentStateConflict",
     "IntentCleanup",

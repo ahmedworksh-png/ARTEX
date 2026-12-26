@@ -154,6 +154,12 @@ class Database:
 
         return ExplorationStore(self, exploration_id)
 
+    def egress_store(self) -> Any:
+        """Return the operator-approved egress snapshot repository."""
+        from artex.persistence.egress import TaskEgressStore
+
+        return TaskEgressStore(self)
+
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[Any]:
         """Acquire a pooled connection for one operation."""

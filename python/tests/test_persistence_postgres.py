@@ -108,3 +108,106 @@ async def test_postgres_intent_claim_is_exclusive_and_stale_workers_are_fenced()
         async with database.acquire() as connection:
             await connection.execute("DELETE FROM explorations WHERE id=$1", exploration_id)
         await database.close()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_egress_grants_freeze_only_operator_approved_company_scope() -> None:
+    from artex.persistence.egress import TaskEgressStore
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+
+    database = await Database.open(dsn, min_size=1, max_size=4)
+    company_id = 0
+    exploration_id = 0
+    task_id = 0
+    try:
+        async with database.acquire() as connection:
+            company_id = int(await connection.fetchval(
+                "INSERT INTO companies(name, nkey) VALUES ($1, $2) RETURNING id",
+                "Egress Snapshot Fixture",
+                "egress snapshot fixture",
+            ))
+            exploration_id = await database.create_exploration(
+                "egress fixture", "fixed operator-authorized egress"
+            )
+            task_id = int(await connection.fetchval(
+                """INSERT INTO tasks(name, description, goal, exploration_id)
+                   VALUES ('egress fixture', 'egress fixture', 'egress fixture', $1)
+                   RETURNING id""",
+                exploration_id,
+            ))
+            await connection.execute(
+                """INSERT INTO company_scope(
+                       company_id, kind, domain, raw, reason, approved_by_operator
+                   ) VALUES
+                       ($1, 'domain', 'Lab.Example.Test', 'Lab.Example.Test', 'operator', TRUE),
+                       ($1, 'domain', 'agent-added.example.test', 'agent-added.example.test', 'agent', FALSE)""",
+                company_id,
+            )
+            await connection.execute(
+                """INSERT INTO company_scope(
+                       company_id, kind, net, raw, reason, approved_by_operator
+                   ) VALUES
+                       ($1, 'cidr', '198.51.100.0/24'::cidr, '198.51.100.0/24', 'operator', TRUE)""",
+                company_id,
+            )
+            await connection.execute(
+                """INSERT INTO task_scope(
+                       task_id, kind, net, source, approved_by_operator
+                   ) VALUES ($1, 'ip', '192.0.2.5/32'::cidr, 'manual', TRUE)""",
+                task_id,
+            )
+            await connection.execute(
+                """INSERT INTO task_scope(
+                       task_id, kind, domain, source, approved_by_operator
+                   ) VALUES ($1, 'root_domain', 'not-approved.example.test', 'agent', FALSE)""",
+                task_id,
+            )
+            await connection.execute(
+                """INSERT INTO task_scope(
+                       task_id, kind, domain, source, approved_by_operator, expanded
+                   ) VALUES ($1, 'subdomain', 'expanded.example.test', 'manual', TRUE, TRUE)""",
+                task_id,
+            )
+            await connection.execute(
+                """INSERT INTO task_scope(
+                       task_id, kind, company_id, source, approved_by_operator
+                   ) VALUES ($1, 'company', $2, 'manual', TRUE)""",
+                task_id,
+                company_id,
+            )
+            egress_store = database.egress_store()
+            await egress_store.snapshot_company_egress(connection, task_id, [company_id])
+
+            # Later changes to company inventory do not widen the frozen snapshot.
+            await connection.execute(
+                """INSERT INTO company_scope(
+                       company_id, kind, domain, raw, reason, approved_by_operator
+                   ) VALUES ($1, 'domain', 'added-after-approval.example.test',
+                             'added-after-approval.example.test', 'operator', TRUE)""",
+                company_id,
+            )
+
+        grants = await database.egress_store().task_egress_grants(task_id)
+        normalized = {(item.kind, item.value) for item in grants}
+        assert ("domain", "lab.example.test") in normalized
+        assert ("cidr", "198.51.100.0/24") in normalized
+        assert ("cidr", "192.0.2.5/32") in normalized
+        assert ("domain", "agent-added.example.test") not in normalized
+        assert ("domain", "added-after-approval.example.test") not in normalized
+        assert ("domain", "not-approved.example.test") not in normalized
+        assert ("domain", "expanded.example.test") not in normalized
+    finally:
+        async with database.acquire() as connection:
+            if task_id:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", task_id)
+            if company_id:
+                await connection.execute("DELETE FROM companies WHERE id=$1", company_id)
+            if exploration_id:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1", exploration_id
+                )
+        await database.close()
