@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import os
 import pytest
 from artex.persistence import Database
@@ -29,6 +30,7 @@ async def test_postgres_finding_store_round_trip_and_state_separation():
         assert found and previous=="pending"
         async with db.acquire() as c:
             payload=await c.fetchval("SELECT payload FROM exploration_nodes WHERE id=$1",nid)
+            if isinstance(payload, str): payload=json.loads(payload)
             values=await c.fetchrow("SELECT status,report_state,severity,name,vulnclass FROM findings WHERE id=$1",fid)
         assert values["status"]=="pending" and values["report_state"]=="submitted"
         assert values["severity"]=="critical" and values["name"]=="" and values["vulnclass"]=="BOLA"
