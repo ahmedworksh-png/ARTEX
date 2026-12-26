@@ -13,7 +13,9 @@ from artex.agents.clean_room import (
 from artex.agents.goal_proof import GoalProofResult, GoalProofService
 from artex.agents.goal_tools import PROVE_GOAL_DESCRIPTION, create_prove_goal_tool
 from artex.agents.goals import (
+    AssetScopeGuard,
     AssetScopeWriter,
+    GoalDecompositionTaskUnavailable,
     GOALS_SCOPE_TAIL,
     GOALS_STRICT_RETRY_PROMPT,
     GOALS_SYSTEM_PROMPT,
@@ -34,7 +36,9 @@ from artex.agents.retest_runner import (
 )
 
 __all__ = [
+    "AssetScopeGuard",
     "AssetScopeWriter",
+    "GoalDecompositionTaskUnavailable",
     "GOALS_SCOPE_TAIL",
     "GOALS_STRICT_RETRY_PROMPT",
     "GOALS_SYSTEM_PROMPT",
