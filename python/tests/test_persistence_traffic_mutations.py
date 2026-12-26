@@ -328,3 +328,101 @@ async def test_edit_rejects_missing_binding_and_invalid_roles_before_mutation():
     with pytest.raises(ValueError, match="invalid traffic role"):
         await store.edit_binding(12, 70, 4, role="Proof")
     assert not database.connection.calls
+
+
+class StubPreparer:
+    def __init__(self, prepared, after_prepare=None):
+        self.prepared = prepared
+        self.after_prepare = after_prepare
+        self.calls = []
+
+    async def prepare(self, task_id, refs, *, allow_unowned=False):
+        self.calls.append((task_id, tuple(refs), allow_unowned))
+        if self.after_prepare is not None:
+            self.after_prepare()
+        return self.prepared
+
+
+@pytest.mark.asyncio
+async def test_bind_refs_checks_owner_prepares_then_rechecks_version_before_insert():
+    database, store = _store()
+    prepared = _prepared("supporting")
+    preparer = StubPreparer((prepared,))
+
+    added = await store.bind_refs(
+        12,
+        4,
+        (prepared.ref,),
+        preparer,
+        caller_task_id=9,
+    )
+
+    assert added is True
+    assert database.committed
+    assert preparer.calls == [(9, (prepared.ref,), False)]
+    assert database.connection.updated_versions == 1
+    assert database.connection.binding_inserts[0][0] == 12
+
+
+@pytest.mark.asyncio
+async def test_bind_refs_refuses_wrong_owner_before_reading_capture():
+    connection = MutationConnection()
+    connection.task_id = 22
+    database, store = _store(connection)
+    preparer = StubPreparer((_prepared(),))
+
+    with pytest.raises(Exception, match="another task"):
+        await store.bind_refs(
+            12,
+            4,
+            (_prepared().ref,),
+            preparer,
+            caller_task_id=9,
+        )
+
+    assert database.rolled_back
+    assert preparer.calls == []
+    assert connection.snapshot_inserts == []
+
+
+@pytest.mark.asyncio
+async def test_bind_refs_requires_explicit_unowned_path_for_unassigned_findings():
+    connection = MutationConnection()
+    connection.task_id = 0
+    database, store = _store(connection)
+    preparer = StubPreparer((_prepared(),))
+
+    with pytest.raises(Exception, match="no owning task"):
+        await store.bind_refs(12, 4, (_prepared().ref,), preparer)
+
+    assert database.rolled_back
+    assert preparer.calls == []
+
+    database, store = _store(connection)
+    preparer = StubPreparer((_prepared(),))
+    added = await store.bind_refs(
+        12,
+        4,
+        (_prepared().ref,),
+        preparer,
+        allow_unowned=True,
+    )
+    assert added is True
+    assert preparer.calls == [(0, (_prepared().ref,), True)]
+
+
+@pytest.mark.asyncio
+async def test_bind_refs_detects_evidence_version_race_after_body_preparation():
+    connection = MutationConnection()
+    database, store = _store(connection)
+
+    def race():
+        connection.version += 1
+
+    preparer = StubPreparer((_prepared(),), after_prepare=race)
+    with pytest.raises(EvidenceVersionConflict):
+        await store.bind_refs(12, 4, (_prepared().ref,), preparer)
+
+    assert database.rolled_back
+    assert connection.snapshot_inserts == []
+    assert connection.updated_versions == 0
