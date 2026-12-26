@@ -236,6 +236,7 @@ class FindingStore:
         blob_store: Any,
         *,
         max_attempts: int = 3,
+        clean_room_enabled: bool | None = None,
     ) -> Any:
         """Save a task-owned report and POE verification against one evidence version."""
         from artex.persistence.report_verification import (
@@ -251,6 +252,7 @@ class FindingStore:
             tuple(evidence_quotes),
             blob_store,
             max_attempts=max_attempts,
+            clean_room_enabled=clean_room_enabled,
         )
 
     async def set_report_by_node_id(self,node_id:int,report:str)->int:
