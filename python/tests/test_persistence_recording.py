@@ -25,6 +25,7 @@ class RecordConnection:
     def __init__(self):
         self.calls = []
         self.task_exploration_id = 77
+        self.task_exists = True
         self.intent_exists = True
         self.assets = (12, 13)
         self.node_id = 700
@@ -62,7 +63,7 @@ class RecordConnection:
     async def fetchrow(self, query, *args):
         self.calls.append(("fetchrow", query, args))
         if "SELECT exploration_id FROM tasks" in query:
-            return {"exploration_id": self.task_exploration_id}
+            return {"exploration_id": self.task_exploration_id} if self.task_exists else None
         if "SELECT evidence_version, report_evidence_version" in query:
             return {
                 "evidence_version": self.version,
@@ -290,7 +291,10 @@ async def test_record_finding_notification_failure_is_savepoint_isolated():
         query.startswith("RELEASE SAVEPOINT notify_event")
         for _, query, _ in connection.calls
     )
-    assert not any("notification" in query.lower() for query, *_ in [])
+    assert not any(
+        query.startswith("SAVEPOINT notify_event")
+        for _, query, _ in connection.calls
+    ) is False
 
 
 @pytest.mark.asyncio
@@ -331,7 +335,7 @@ async def test_record_finding_rejects_missing_assets_and_wrong_exploration():
 @pytest.mark.asyncio
 async def test_record_finding_rejects_missing_task_and_negative_or_boolean_ids():
     connection = RecordConnection()
-    connection.task_exploration_id = 0
+    connection.task_exists = False
     database = RecordDatabase(connection)
     with pytest.raises(LookupError, match="task 9 does not exist"):
         await FindingRecorder(database, 77).record(_input())
