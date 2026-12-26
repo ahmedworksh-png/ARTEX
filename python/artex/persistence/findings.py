@@ -33,7 +33,7 @@ class FindingQuality:
 
 @dataclass(frozen=True, slots=True)
 class FindingBatchResult:
-    id:int; previous:str=""; found:bool=False; changed:bool=False
+    id:int; previous:str=""; found:bool=False; changed:bool=False; notified:bool=False
 
 _SELECT="""SELECT f.id,f.task_id,f.node_id,f.vulnclass,COALESCE(f.name,'') AS name,
 f.severity,f.summary,f.evidence,f.worker,f.asset_ids,COALESCE(f.status,'pending') AS status,
@@ -127,6 +127,51 @@ class FindingStore:
     async def get_finding(self,finding_id:int)->FindingRecord|None:
         async with self.database.acquire() as c: row=await c.fetchrow(_SELECT+" WHERE f.id=$1",finding_id)
         return _record(row) if row is not None else None
+
+    async def set_status_with_notify(
+        self,
+        finding_id: int,
+        status: str,
+    ) -> FindingBatchResult:
+        """Set one finding's triage status with graph/goal/notification effects."""
+        from artex.persistence.triage import set_finding_statuses_with_notify
+
+        results = await set_finding_statuses_with_notify(
+            self.database,
+            (finding_id,),
+            status,
+        )
+        return results[0]
+
+    async def set_statuses_with_notify(
+        self,
+        finding_ids: Iterable[int],
+        status: str,
+    ) -> tuple[FindingBatchResult, ...]:
+        """Set several triage statuses in one transaction."""
+        from artex.persistence.triage import set_finding_statuses_with_notify
+
+        return await set_finding_statuses_with_notify(
+            self.database,
+            finding_ids,
+            status,
+        )
+
+    async def set_statuses_with_notify_for_tasks(
+        self,
+        finding_ids: Iterable[int],
+        status: str,
+        task_ids: Iterable[int],
+    ) -> tuple[FindingBatchResult, ...]:
+        """Task-bound triage path; any foreign finding rolls back the entire batch."""
+        from artex.persistence.triage import set_finding_statuses_with_notify
+
+        return await set_finding_statuses_with_notify(
+            self.database,
+            finding_ids,
+            status,
+            task_ids=task_ids,
+        )
 
     async def set_verification(self,finding_id:int,status:str,poe_level:int,note:str)->None:
         if status not in VERIFICATION_STATUSES: raise ValueError(f"invalid verification status {status!r}")
