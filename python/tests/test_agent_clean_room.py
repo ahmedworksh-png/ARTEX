@@ -433,3 +433,114 @@ async def test_registry_failure_or_timeout_never_settles_as_confirmed():
     assert "timed out" in judgement.detail
     assert store.settlements == [(73, False, "clean-room retest timed out")]
     assert registry.get(52) is None
+
+
+@pytest.mark.asyncio
+async def test_bound_retest_tools_hide_finding_and_conversation_ids_from_agent():
+    registry = CleanRoomSessionRegistry()
+    room = CleanRoomRun.from_bindings((_binding("proof", "https://target.example/a"),))
+    registry.register(51, room)
+    recorded = []
+
+    class RetestStore:
+        async def clean_room_context_for_conversation(
+            self,
+            conversation_id,
+            blob_store,
+            *,
+            traffic_store=None,
+            browser_check=None,
+        ):
+            assert conversation_id == 51
+            return {
+                "clean_room": True,
+                "constraints": [],
+                "browser_check": browser_check,
+            }
+
+        async def record_result(
+            self,
+            conversation_id,
+            verdict,
+            summary,
+            evidence,
+            negative_control,
+        ):
+            recorded.append((
+                conversation_id,
+                verdict,
+                summary,
+                evidence,
+                negative_control,
+            ))
+
+    tools = registry.bind_retest_tools(
+        51,
+        ToolRegistry([DummyTool("Read"), DummyTool("DeleteFinding")]),
+        RetestStore(),
+        object(),
+        browser_mcp_name="browser",
+    )
+    context_tool = tools.get("get_finding_retest_context")
+    result_tool = tools.get("record_finding_retest_result")
+    assert context_tool is not None and result_tool is not None
+
+    context_schema = context_tool.input_schema()
+    result_schema = result_tool.input_schema()
+    assert context_schema["properties"] == {}
+    assert "finding_id" not in result_schema["properties"]
+    assert "conversation_id" not in result_schema["properties"]
+    assert result_schema["required"] == ["verdict", "summary", "evidence"]
+
+    context_result = await context_tool.call({}, ToolContext())
+    assert context_result.is_error is False
+    assert '"clean_room":true' in context_result.flatten()
+
+    saved = await result_tool.call(
+        {
+            "verdict": "reproduced",
+            "summary": "The same private invoice was returned.",
+            "evidence": "Repeated the request as a second account.",
+            "negative_control": "The equivalent benign request returned 403.",
+        },
+        ToolContext(),
+    )
+    assert saved.is_error is False
+    assert recorded == [(
+        51,
+        "reproduced",
+        "The same private invoice was returned.",
+        "Repeated the request as a second account.",
+        "The equivalent benign request returned 403.",
+    )]
+
+    rejected = await result_tool.call(
+        {
+            "conversation_id": 99,
+            "finding_id": 88,
+            "verdict": "fixed",
+            "summary": "wrong conversation",
+            "evidence": "wrong target",
+            "negative_control": "control",
+        },
+        ToolContext(),
+    )
+    assert rejected.is_error is True
+    assert len(recorded) == 1
+
+
+@pytest.mark.asyncio
+async def test_bound_retest_tools_are_unavailable_after_session_unregister():
+    registry = CleanRoomSessionRegistry()
+    room = CleanRoomRun.from_bindings(())
+    registry.register(51, room)
+    registry.unregister(51)
+
+    with pytest.raises(PermissionError, match="not running"):
+        registry.bind_retest_tools(
+            51,
+            ToolRegistry(),
+            FakeRetestStore(None),
+            object(),
+            browser_mcp_name="browser",
+        )
