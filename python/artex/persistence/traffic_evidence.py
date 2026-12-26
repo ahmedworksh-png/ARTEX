@@ -47,6 +47,14 @@ class EvidenceBindingNotFoundError(FindingTrafficError):
     """The requested traffic binding is not attached to this finding."""
 
 
+class FindingOwnerMismatchError(FindingTrafficError):
+    """The finding is not owned by the requested task."""
+
+
+class FindingWithoutTaskError(FindingTrafficError):
+    """The finding has no task owner and cannot use task-scoped traffic."""
+
+
 @dataclass(frozen=True, slots=True)
 class TrafficEvidenceSnapshot:
     id: str
@@ -221,12 +229,79 @@ class FindingTrafficStore:
     def __init__(self, database: Any) -> None:
         self.database = database
 
+    async def bind_refs(
+        self,
+        finding_id: int,
+        expected_version: int,
+        refs: Sequence[TrafficRef],
+        preparer: Any,
+        *,
+        caller_task_id: int | None = None,
+        allow_unowned: bool = False,
+        goal_revalidator: Any = None,
+    ) -> bool:
+        """Prepare and bind live capture exchanges with owner/version rechecks.
+
+        The preliminary transaction validates the finding owner and captures
+        the current evidence version before any body is copied. The final
+        add_bindings transaction re-checks both the version and owner together
+        with the archive state, so a racing edit/archive cannot attach stale
+        evidence. Any staged-but-unreferenced bodies are left for grace-period GC.
+        """
+        if caller_task_id is not None and (
+            isinstance(caller_task_id, bool)
+            or not isinstance(caller_task_id, int)
+            or caller_task_id <= 0
+        ):
+            raise ValueError("caller_task_id must be a positive integer or None")
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            await lock_finding_evidence_tx(
+                connection,
+                finding_id,
+                expected_version,
+            )
+            owner = await connection.fetchrow(
+                "SELECT task_id FROM findings WHERE id=$1",
+                finding_id,
+            )
+            actual_task_id = int(_mapping_value(owner, "task_id", 0) or 0)
+            if actual_task_id == 0 and not allow_unowned:
+                raise FindingWithoutTaskError(
+                    "finding has no owning task; use the authorized unowned-evidence path"
+                )
+            if caller_task_id is not None and caller_task_id != actual_task_id:
+                raise FindingOwnerMismatchError("the finding belongs to another task")
+
+        prepare = getattr(preparer, "prepare", None)
+        if not callable(prepare):
+            raise TypeError("preparer must provide an async prepare(task_id, refs) method")
+        prepared = prepare(
+            actual_task_id,
+            tuple(refs),
+            allow_unowned=allow_unowned,
+        )
+        if inspect.isawaitable(prepared):
+            prepared = await prepared
+        return await self.add_bindings(
+            finding_id,
+            expected_version,
+            prepared,
+            expected_task_id=actual_task_id,
+            goal_revalidator=goal_revalidator,
+        )
+
     async def add_bindings(
         self,
         finding_id: int,
         expected_version: int,
         prepared: Sequence[PreparedTrafficEvidence],
         *,
+        expected_task_id: int | None = None,
         goal_revalidator: Any = None,
     ) -> bool:
         """Append prepared traffic evidence under task/archive and version locks.
@@ -254,6 +329,18 @@ class FindingTrafficStore:
                 FINDING_EVIDENCE_LOCK_KEY,
             )
             await lock_finding_evidence_tx(connection, finding_id, expected_version)
+            if expected_task_id is not None:
+                if isinstance(expected_task_id, bool) or not isinstance(expected_task_id, int) or expected_task_id < 0:
+                    raise ValueError("expected_task_id must be a non-negative integer")
+                owner = await connection.fetchrow(
+                    "SELECT task_id FROM findings WHERE id=$1",
+                    finding_id,
+                )
+                actual_task_id = int(_mapping_value(owner, "task_id", 0) or 0)
+                if actual_task_id != expected_task_id:
+                    raise FindingOwnerMismatchError(
+                        "finding ownership changed while traffic evidence was being prepared"
+                    )
             next_position = int(
                 await connection.fetchval(
                     "SELECT COALESCE(MAX(position)+1,0) "
