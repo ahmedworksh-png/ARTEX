@@ -578,7 +578,9 @@ class GoalsDecomposer:
 
 
 __all__ = [
+    "AssetScopeGuard",
     "AssetScopeWriter",
+    "GoalDecompositionTaskUnavailable",
     "GOALS_SCOPE_TAIL",
     "GOALS_STRICT_RETRY_PROMPT",
     "GOALS_SYSTEM_PROMPT",
