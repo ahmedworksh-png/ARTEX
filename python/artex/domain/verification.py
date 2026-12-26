@@ -6,12 +6,12 @@ import gzip
 import json
 import re
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from typing import Any, BinaryIO
 from urllib.parse import urlsplit
 
-from artex.domain.cors import CORSProofError, validate_cors_proof_heads
+from artex.domain.cors import CORSProofError, is_cors_finding, validate_cors_proof_heads
 from artex.domain.findings import (
     VERIFICATION_NOT_ASSESSED,
     VERIFICATION_UNVERIFIED,
@@ -357,25 +357,25 @@ def _classify_claim(snapshot: Any, body: BoundResponse) -> BoundResponse:
             and callback_path(snapshot.url)
         )
     ):
-        return BoundResponse(**{**body.__dict__, "claim_only": "a callback acknowledgement is receipt, not execution"})
+        return replace(body, claim_only="a callback acknowledgement is receipt, not execution")
     if body.non_text:
         return body
     try:
         parsed = json.loads(body.raw_text)
     except (json.JSONDecodeError, TypeError):
         if callback_path(snapshot.url) and body.raw_text.lstrip().startswith("{"):
-            return BoundResponse(**{
-                **body.__dict__,
-                "claim_only": "callback response is an unreadable JSON object, not corroboration",
-            })
+            return replace(
+                body,
+                claim_only="callback response is an unreadable JSON object, not corroboration",
+            )
         return body
     if not isinstance(parsed, dict) or not parsed:
         return body
     if _beacon_object(parsed):
-        return BoundResponse(**{
-            **body.__dict__,
-            "claim_only": "a callback telemetry beacon identifies the operator, not target execution",
-        })
+        return replace(
+            body,
+            claim_only="a callback telemetry beacon identifies the operator, not target execution",
+        )
     if not callback_path(snapshot.url) or not _acknowledgement_object(parsed):
         return body
 
@@ -388,12 +388,12 @@ def _classify_claim(snapshot: Any, body: BoundResponse) -> BoundResponse:
         if key.casefold() in ack_fields or value is None:
             continue
         fragments.append(normalize_evidence_text(json.dumps({key: value}, ensure_ascii=False)))
-    return BoundResponse(**{
-        **body.__dict__,
-        "claim_only": "a callback acknowledgement is receipt, not execution",
-        "outputs": tuple(fragments),
-        "restrict_output": bool(fragments),
-    })
+    return replace(
+        body,
+        claim_only="a callback acknowledgement is receipt, not execution",
+        outputs=tuple(fragments),
+        restrict_output=bool(fragments),
+    )
 
 
 def _quote_in_bodies(quote: str, bodies: list[BoundResponse]) -> bool:
