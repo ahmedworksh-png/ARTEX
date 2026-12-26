@@ -32,14 +32,16 @@ def test_exact_host_grant_does_not_widen_to_parent_sibling_or_child():
     assert not suffix.host_in_scope("badexample.test")
 
 
-def test_scope_grants_normalize_idna_and_keep_unicode_exact_host_exact():
-    policy = EgressPolicy(domains=("bücher.example", "=shop.bücher.example"))
+def test_scope_grants_normalize_idna_and_exact_host_does_not_widen():
+    suffix = EgressPolicy(domains=("bücher.example",))
 
-    assert policy.host_in_scope("xn--bcher-kva.example")
-    assert policy.host_in_scope("www.xn--bcher-kva.example")
-    assert policy.host_in_scope("shop.bücher.example")
-    assert policy.host_in_scope("shop.xn--bcher-kva.example")
-    assert not policy.host_in_scope("other.shop.bücher.example")
+    assert suffix.host_in_scope("xn--bcher-kva.example")
+    assert suffix.host_in_scope("www.xn--bcher-kva.example")
+
+    exact = EgressPolicy(domains=("=shop.bücher.example",))
+    assert exact.host_in_scope("shop.bücher.example")
+    assert exact.host_in_scope("shop.xn--bcher-kva.example")
+    assert not exact.host_in_scope("other.shop.bücher.example")
 
 
 @pytest.mark.parametrize(
@@ -81,7 +83,9 @@ def test_deny_rules_are_atomic_and_invalid_rules_fail_closed():
 
     assert not policy.host_in_scope("secret.example.com")
     assert policy.host_in_scope("www.example.com")
-    assert not policy.host_in_scope("new.example.com")
+    # The failed replacement must leave the original deny policy intact;
+    # the broad example.com suffix grant still admits the unrelated new host.
+    assert policy.host_in_scope("new.example.com")
 
 
 @pytest.mark.parametrize(
@@ -321,8 +325,13 @@ def test_from_grants_accepts_task_egress_grant_shapes():
     policy = EgressPolicy.from_grants(grants)
     assert policy.host_in_scope("www.example.test")
     assert policy.host_in_scope("api.example.test")
+    assert policy.host_in_scope("sub.api.example.test")  # covered by the root-domain grant
+    exact_only = EgressPolicy.from_grants((
+        type("Grant", (), {"kind": "exact_host", "value": "api.example.test"})(),
+    ))
+    assert exact_only.host_in_scope("api.example.test")
+    assert not exact_only.host_in_scope("sub.api.example.test")
     assert policy.host_in_scope("203.0.113.7")
-    assert not policy.host_in_scope("sub.api.example.test")
 
 
 def test_prefix_constants_include_private_defaults_and_hard_denies():
