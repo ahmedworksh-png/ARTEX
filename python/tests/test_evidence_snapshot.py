@@ -68,7 +68,7 @@ def test_snapshot_id_cleans_nul_and_surrogates_and_matches_go_golden():
     )
     assert normalize_snapshot(raw).req_head == "a\ufffd"
     assert utf8_clean("left\x00right\ud800middle\udbff\udfff") == (
-        "leftright\ufffdmiddle\U00010fff"
+        "leftright\ufffdmiddle\U0010ffff"
     )
     assert traffic_snapshot_id(raw) == (
         "19c592771b9abcbca0d33ce38b98edbbeb8e03ab7897cff6fa311105e5b7a157"
