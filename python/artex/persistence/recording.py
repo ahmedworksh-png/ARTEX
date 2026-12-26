@@ -226,6 +226,12 @@ class FindingRecorder:
             or item.intent_id < 0
         ):
             raise ValueError("intent_id must be a non-negative integer")
+        if (
+            isinstance(item.task_id, bool)
+            or not isinstance(item.task_id, int)
+            or item.task_id < 0
+        ):
+            raise ValueError("task_id must be a non-negative integer")
         if item.exploration_id not in (0, self.exploration_id):
             raise RecordFindingError(
                 "the finding's exploration does not match this recorder"
