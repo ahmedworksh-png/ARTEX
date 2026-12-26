@@ -571,3 +571,227 @@ async def test_nonverified_report_supersedes_outstanding_clean_room(monkeypatch)
         for kind, query, args in database.connection.calls
         if kind == "execute"
     )
+
+
+@pytest.mark.asyncio
+async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(tmp_path):
+    import hashlib
+    import os
+    import uuid
+    from datetime import datetime, timezone
+
+    from artex.domain.traffic import TrafficRef
+    from artex.evidence.snapshot import traffic_snapshot_id
+    from artex.evidence.store import EvidenceBlobStore
+    from artex.persistence import (
+        Database,
+        PreparedTrafficEvidence,
+        RecordFindingInput,
+        TrafficEvidenceSnapshot,
+    )
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+    database = await Database.open(dsn, min_size=1, max_size=5)
+    await database.init_secrets(
+        tmp_path / "report-clean-room-keys",
+        environment={"ARTEX_SECRET_KEY": (b"t" * 32).hex()},
+    )
+    exploration_id = task_id = finding_id = node_id = retest_id = conversation_id = 0
+    snapshot_id = ""
+    try:
+        suffix = uuid.uuid4().hex[:12]
+        exploration_id = await database.create_exploration(
+            f"report-clean-room-{suffix}",
+            "save a report and reserve clean-room against this evidence version",
+        )
+        async with database.acquire() as connection:
+            task_id = int(await connection.fetchval(
+                """
+                INSERT INTO tasks(name,description,goal,exploration_id)
+                VALUES($1,'report verification integration','verify POE and reserve clean-room',$2)
+                RETURNING id
+                """,
+                f"report-clean-room-task-{suffix}",
+                exploration_id,
+            ))
+
+        request = (
+            f"GET /invoices/7 HTTP/1.1\r\n"
+            f"Host: api-{suffix}.example.test\r\n"
+        ).encode()
+        response = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\nowner_id: 99; invoice_id: 7"
+        blob_store = EvidenceBlobStore(tmp_path / "report-clean-room-blobs")
+        req_hash = blob_store.write_body(request, len(request), hashlib.sha256(request).hexdigest())
+        resp_hash = blob_store.write_body(response, len(response), hashlib.sha256(response).hexdigest())
+        snapshot = TrafficEvidenceSnapshot(
+            id="",
+            source_traffic_id=f"report-clean-room-traffic-{suffix}",
+            captured_at=1700000000,
+            url=f"https://api-{suffix}.example.test/invoices/7",
+            method="GET",
+            status=200,
+            content_type="application/json",
+            req_head=request.decode(),
+            resp_head="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n",
+            req_hash=req_hash,
+            resp_hash=resp_hash,
+            req_len=len(request),
+            resp_len=len(response),
+            created_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+        )
+        snapshot = TrafficEvidenceSnapshot(
+            **{
+                field: getattr(snapshot, field)
+                for field in snapshot.__dataclass_fields__
+                if field != "id"
+            },
+            id=traffic_snapshot_id(snapshot),
+        )
+        snapshot_id = snapshot.id
+        prepared = PreparedTrafficEvidence(
+            TrafficRef(snapshot.source_traffic_id, "proof", "recorded proof"),
+            snapshot,
+        )
+        recorded = await database.exploration(exploration_id).record_finding(
+            RecordFindingInput(
+                task_id=task_id,
+                exploration_id=exploration_id,
+                vuln_class="idor",
+                name="Cross-account invoice access",
+                severity="critical",
+                summary=f"The API returned another account's invoice {suffix}.",
+                evidence="The response included owner_id 99 for another account.",
+                worker="report-verification-integration",
+                asset_ids=(),
+            ),
+            prepared=(prepared,),
+        )
+        finding_id = recorded.finding_id
+        node_id = recorded.node_id
+        evidence_version = recorded.traffic.version
+        assert evidence_version == 1
+
+        result = await database.finding_store().update_report_with_verification(
+            task_id,
+            node_id,
+            (
+                "## Finding\n\n"
+                "The API returned another account's invoice."
+            ),
+            3,
+            ("owner_id: 99",),
+            blob_store,
+            clean_room_enabled=True,
+        )
+
+        assert result.saved is True
+        assert result.held is True
+        assert result.stale is False
+        assert result.evidence_version == evidence_version
+        assert result.verification_status == "unverified"
+        assert result.reserved_retest_id is not None
+        assert result.reserved_conversation_id is not None
+        retest_id = result.reserved_retest_id
+        conversation_id = result.reserved_conversation_id
+
+        async with database.acquire() as connection:
+            finding = await connection.fetchrow(
+                """
+                SELECT report,report_evidence_version,evidence_version,poe_level,
+                       verification_status,verification_note
+                FROM findings WHERE id=$1
+                """,
+                finding_id,
+            )
+            retest = await connection.fetchrow(
+                """
+                SELECT id,finding_id,conversation_id,status,notes,snapshot
+                FROM finding_retests WHERE id=$1
+                """,
+                retest_id,
+            )
+            activity = await connection.fetchrow(
+                """
+                SELECT worker,kind,summary,detail
+                FROM conversation_activities
+                WHERE conversation_id=$1
+                ORDER BY id LIMIT 1
+                """,
+                conversation_id,
+            )
+        report_snapshot = retest["snapshot"]
+        if isinstance(report_snapshot, str):
+            report_snapshot = json.loads(report_snapshot)
+        assert finding["report_evidence_version"] == evidence_version
+        assert finding["evidence_version"] == evidence_version
+        assert finding["poe_level"] == 3
+        assert finding["verification_status"] == "unverified"
+        assert "separate session" in finding["verification_note"]
+        assert retest["finding_id"] == finding_id
+        assert retest["conversation_id"] == conversation_id
+        assert retest["status"] == "pending"
+        assert report_snapshot["clean_room"] == {
+            "evidence_version": evidence_version,
+            "poe_level": 3,
+            "quotes": ["owner_id: 99"],
+        }
+        assert activity["worker"] == "retester"
+        assert "clean-room" in activity["detail"].lower()
+    finally:
+        async with database.acquire() as connection:
+            if conversation_id:
+                await connection.execute(
+                    "DELETE FROM conversation_activities WHERE conversation_id=$1",
+                    conversation_id,
+                )
+            if retest_id:
+                await connection.execute(
+                    "DELETE FROM finding_retests WHERE id=$1",
+                    retest_id,
+                )
+            if conversation_id:
+                await connection.execute(
+                    "DELETE FROM conversations WHERE id=$1",
+                    conversation_id,
+                )
+            if finding_id:
+                await connection.execute(
+                    "DELETE FROM finding_traffic_bindings WHERE finding_id=$1",
+                    finding_id,
+                )
+                await connection.execute(
+                    "DELETE FROM notification_events WHERE finding_id=$1",
+                    finding_id,
+                )
+                await connection.execute(
+                    "DELETE FROM findings WHERE id=$1",
+                    finding_id,
+                )
+            if snapshot_id:
+                await connection.execute(
+                    "DELETE FROM traffic_evidence_snapshots WHERE id=$1",
+                    snapshot_id,
+                )
+            if node_id:
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                    node_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_anchors WHERE node_id=$1",
+                    node_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1",
+                    node_id,
+                )
+            if task_id:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", task_id)
+            if exploration_id:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1",
+                    exploration_id,
+                )
+        await database.close()
