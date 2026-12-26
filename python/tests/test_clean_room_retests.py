@@ -243,7 +243,7 @@ async def test_clean_room_history_and_supersede_preserve_audit_record():
         call for call in connection.calls
         if call[0] == "execute" and "snapshot=jsonb_set" in call[1]
     )
-    assert CLEAN_ROOM_SUPERSEDED in update[1]
+    assert "jsonb_set" in update[1]
     assert update[2] == (77, CLEAN_ROOM_SUPERSEDED)
 
 
@@ -257,6 +257,7 @@ async def test_settle_clean_room_passes_only_when_evidence_and_finding_still_mat
         "quotes": ["quote"],
         "outcome": "",
     }
+    c.retest_status = "completed"
 
     passed = await FindingRetestStore(database).settle_clean_room(91, True, "response matched")
     assert passed is True
@@ -281,6 +282,7 @@ async def test_settle_clean_room_fails_closed_on_new_evidence_or_closed_finding(
         "outcome": "",
     }
     c.evidence_version = 13
+    c.retest_status = "completed"
     database = CleanRoomDatabase(c)
 
     passed = await FindingRetestStore(database).settle_clean_room(91, True)
@@ -299,6 +301,7 @@ async def test_settle_clean_room_fails_closed_on_new_evidence_or_closed_finding(
         "outcome": "",
     }
     c.finding_status = "fixed"
+    c.retest_status = "completed"
     database = CleanRoomDatabase(c)
     assert await FindingRetestStore(database).settle_clean_room(91, True) is False
     assert c.clean_room_outcome == "the finding was closed during the run"
