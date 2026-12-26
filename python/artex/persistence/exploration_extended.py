@@ -104,6 +104,90 @@ def collect_kind_pages(fetch: Any) -> tuple[Node, ...]:
             return tuple(output)
         before = next_before
 
+
+
+@dataclass(slots=True)
+class TokenUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+    def add(self, other: TokenUsage) -> None:
+        self.input_tokens += other.input_tokens
+        self.output_tokens += other.output_tokens
+        self.cache_read_tokens += other.cache_read_tokens
+        self.cache_write_tokens += other.cache_write_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class TokenUsageBucket:
+    day: datetime
+    usage: TokenUsage
+
+
+@dataclass(slots=True)
+class IntentCleanup:
+    intents: int = 0
+    facts: int = 0
+    findings: int = 0
+    activities: int = 0
+
+
+
+def _token_rollup(rows: list[Any]) -> tuple[TokenUsageBucket, ...]:
+    """Preserve cumulative usage frames as exactly-once terminal daily rollups."""
+    by_day: dict[datetime, TokenUsage] = {}
+
+    def add(at: datetime, usage: TokenUsage) -> None:
+        if not any((
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cache_read_tokens,
+            usage.cache_write_tokens,
+        )):
+            return
+        utc = at.astimezone(timezone.utc)
+        day = datetime(utc.year, utc.month, utc.day, tzinfo=timezone.utc)
+        total = by_day.setdefault(day, TokenUsage())
+        total.add(usage)
+
+    pending = TokenUsage()
+    pending_at: datetime | None = None
+    has_pending = False
+    for row in rows:
+        kind = str(row[0])
+        values = (row[1], row[2], row[3], row[4])
+        created_at = row[5]
+        current = TokenUsage(*(int(value or 0) for value in values))
+        has_current = any(value is not None for value in values)
+        if kind == "usage":
+            if has_current:
+                pending, pending_at, has_pending = current, created_at, True
+            continue
+
+        if has_current:
+            if has_pending:
+                current = TokenUsage(
+                    input_tokens=current.input_tokens if values[0] is not None else pending.input_tokens,
+                    output_tokens=current.output_tokens if values[1] is not None else pending.output_tokens,
+                    cache_read_tokens=current.cache_read_tokens if values[2] is not None else pending.cache_read_tokens,
+                    cache_write_tokens=current.cache_write_tokens if values[3] is not None else pending.cache_write_tokens,
+                )
+            add(created_at, current)
+        elif has_pending:
+            add(created_at, pending)
+        pending, pending_at, has_pending = TokenUsage(), None, False
+
+    if has_pending and pending_at is not None:
+        add(pending_at, pending)
+
+    return tuple(
+        TokenUsageBucket(day=day, usage=usage)
+        for day, usage in sorted(by_day.items(), key=lambda item: item[0])
+    )
+
+
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
@@ -754,4 +838,139 @@ class ExplorationStore(_ExplorationStore):
             payload = _json_object(row[1])
             summary = payload.get("summary", "")
             return summary if isinstance(summary, str) else ""
+
+    async def cancel_intent(self, intent_id: int) -> IntentCleanup:
+        """Delete an intent and only those descendants exclusively owned by it.
+
+        Goals and origin facts are protected. Descendants are discovered through
+        yields/derived_from edges, and a candidate is removed only when every
+        incoming parent of that candidate is already in the deletion set.
+        Token usage is rolled up before activity deletion; findings rows are
+        deleted before their graph nodes. All operations share one transaction.
+        """
+        cleanup = IntentCleanup()
+        async with self.database.transaction() as connection:
+            exists = await connection.fetchval(
+                """SELECT 1 FROM exploration_nodes
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'
+                   FOR UPDATE""",
+                intent_id, self.exploration_id,
+            )
+            if exists is None:
+                raise LookupError("intent not found")
+
+            node_rows = await connection.fetch(
+                """SELECT id, kind, state FROM exploration_nodes
+                   WHERE exploration_id=$1""",
+                self.exploration_id,
+            )
+            kinds: dict[int, str] = {}
+            protected: set[int] = set()
+            for row in node_rows:
+                node_id, kind, state = int(row[0]), str(row[1]), str(row[2])
+                kinds[node_id] = kind
+                if kind == "goal" or (kind == "fact" and state == "origin"):
+                    protected.add(node_id)
+
+            edge_rows = await connection.fetch(
+                """SELECT src_id, rel, dst_id FROM exploration_edges
+                   WHERE exploration_id=$1""",
+                self.exploration_id,
+            )
+            parents_of: dict[int, list[int]] = {}
+            down_of: dict[int, list[int]] = {}
+            for row in edge_rows:
+                source, relation, destination = int(row[0]), str(row[1]), int(row[2])
+                parents_of.setdefault(destination, []).append(source)
+                if relation in {"yields", "derived_from"}:
+                    down_of.setdefault(source, []).append(destination)
+
+            delete_set = {intent_id}
+            changed = True
+            while changed:
+                changed = False
+                for source in tuple(delete_set):
+                    for destination in down_of.get(source, ()):
+                        if destination in delete_set or destination in protected:
+                            continue
+                        if all(parent in delete_set for parent in parents_of.get(destination, ())):
+                            delete_set.add(destination)
+                            changed = True
+
+            ids = sorted(delete_set)
+            intent_ids: list[int] = []
+            finding_ids: list[int] = []
+            for node_id in ids:
+                kind = kinds.get(node_id)
+                if kind == "intent":
+                    intent_ids.append(node_id)
+                    cleanup.intents += 1
+                elif kind == "fact":
+                    cleanup.facts += 1
+                elif kind == "finding":
+                    finding_ids.append(node_id)
+                    cleanup.findings += 1
+
+            for deleted_intent_id in intent_ids:
+                rows = await connection.fetch(
+                    """SELECT kind, input_tokens, output_tokens, cache_read_tokens,
+                              cache_write_tokens, created_at
+                       FROM activity
+                       WHERE exploration_id=$1 AND node_id=$2 AND kind IN ('usage','result')
+                       ORDER BY id""",
+                    self.exploration_id, deleted_intent_id,
+                )
+                buckets = _token_rollup(rows)
+                activity_status = await connection.execute(
+                    "DELETE FROM activity WHERE exploration_id=$1 AND node_id=$2",
+                    self.exploration_id, deleted_intent_id,
+                )
+                cleanup.activities += _affected_rows(activity_status)
+                for bucket in buckets:
+                    metadata = json.dumps(
+                        {
+                            "cancelled_intent_id": deleted_intent_id,
+                            "token_day": bucket.day.date().isoformat(),
+                            "token_rollup": True,
+                        },
+                        separators=(",", ":"),
+                    )
+                    usage = bucket.usage
+                    await connection.execute(
+                        """INSERT INTO activity(
+                               exploration_id, worker, kind, summary, metadata,
+                               input_tokens, output_tokens, cache_read_tokens,
+                               cache_write_tokens, created_at
+                           ) VALUES ($1,'token-ledger','result',$2,$3,$4,$5,$6,$7,$8)""",
+                        self.exploration_id,
+                        f"Token metering for cancelled intent #{deleted_intent_id}",
+                        metadata,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.cache_read_tokens,
+                        usage.cache_write_tokens,
+                        bucket.day,
+                    )
+                await connection.execute(
+                    "DELETE FROM side_question_sessions WHERE intent_id=$1",
+                    deleted_intent_id,
+                )
+
+            for finding_id in finding_ids:
+                await connection.execute(
+                    "DELETE FROM findings WHERE node_id=$1", finding_id
+                )
+
+            removed = 0
+            for node_id in ids:
+                status = await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1 AND exploration_id=$2",
+                    node_id, self.exploration_id,
+                )
+                removed += _affected_rows(status)
+            if removed != len(ids):
+                raise RuntimeError("intent cleanup changed concurrently")
+
+        return cleanup
+
 
