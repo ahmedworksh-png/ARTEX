@@ -18,7 +18,7 @@ FINDING_RETEST_AGENT_KEY = "retester"
 CLEAN_ROOM_PASSED = "passed"
 CLEAN_ROOM_SUPERSEDED = "a later report did not pass the evidence check"
 CLEAN_ROOM_MESSAGE = (
-    "Please reproduce one HTTP exchange in isolation. First call "
+    "Please reproduce one HTTP exchange in isolation (clean-room verification). First call "
     "get_finding_retest_context: it returns the exchange, what its response "
     "must show, and the rules of this session. Then send it yourself, run a "
     "control, and finally call record_finding_retest_result to save the conclusion."
