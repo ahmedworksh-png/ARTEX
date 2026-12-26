@@ -62,6 +62,7 @@ SECRET_COLUMNS: tuple[SecretTableColumn, ...] = (
     SecretTableColumn(SecretColumn("chat_bridges", "config", json_value=True)),
     SecretTableColumn(
         SecretColumn("tools", "exec", json_value=True),
+        id_column="key",
         row_filter=" AND system=false",
     ),
     SecretTableColumn(SecretColumn("traffic_evidence_snapshots", "req_head")),
