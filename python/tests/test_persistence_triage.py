@@ -59,6 +59,7 @@ class TriageConnection:
         self.fail_notification = False
         self.deleted_tasks = set()
         self.archived_tasks = set()
+        self.fail_lesson_scope = False
 
     async def execute(self, query, *args):
         self.calls.append(("execute", query, args))
@@ -98,6 +99,8 @@ class TriageConnection:
             record = self.findings.get(args[0])
             return {"evidence_version": record["evidence_version"]} if record else None
         if "SELECT category_id FROM tasks WHERE id=$1 AND deleted_at IS NULL" in query:
+            if self.fail_lesson_scope:
+                raise RuntimeError("lesson extraction failed")
             return {"category_id": None}
         if "SELECT vulnclass,COALESCE(name,'') AS name,severity,summary" in query:
             record = self.findings.get(args[0])
@@ -311,6 +314,27 @@ async def test_invalid_status_and_invalid_ids_are_rejected_before_database_acces
         await store.set_statuses_with_notify_for_tasks((7,), "confirmed", (False,))
 
     assert database.connection.calls == []
+
+
+@pytest.mark.asyncio
+async def test_lesson_extraction_failure_rolls_back_triage_and_notification():
+    connection = TriageConnection()
+    connection.fail_lesson_scope = True
+    database = TriageDatabase(connection)
+
+    with pytest.raises(RuntimeError, match="lesson extraction failed"):
+        await FindingStore(database).set_status_with_notify(7, "confirmed")
+
+    assert database.rolled_back
+    assert not database.committed
+    # The fake records statements, but a transaction rollback means the status,
+    # node mirror and notification must not be treated as committed outcomes.
+    assert connection.findings[7]["status"] == "confirmed"
+    assert connection.notification_events == []
+    assert connection.updates == [
+        (7, "confirmed"),
+        ("node", ("confirmed", 700)),
+    ]
 
 
 @pytest.mark.asyncio
