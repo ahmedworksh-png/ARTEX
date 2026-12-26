@@ -127,13 +127,6 @@ async def _status_one_tx(
     # This obtains task/archive and finding row locks in the repository's
     # canonical order. The global evidence advisory lock is already held.
     await lock_finding_evidence_tx(connection, finding_id, None)
-    task_value = _value(owner, "task_id")
-    task_id = int(task_value or 0)
-    if task_ids and (task_value is None or task_id not in task_ids):
-        raise FindingTaskOwnershipError(
-            f"finding {finding_id} belongs to another task"
-        )
-
     row = await connection.fetchrow(
         """
         SELECT vulnclass,COALESCE(name,'') AS name,severity,summary,
@@ -146,6 +139,12 @@ async def _status_one_tx(
     )
     if row is None:
         raise FindingNotFoundError(f"finding {finding_id} does not exist")
+    task_value = _value(row, "task_id")
+    task_id = int(task_value or 0)
+    if task_ids and (task_value is None or task_id not in task_ids):
+        raise FindingTaskOwnershipError(
+            f"finding {finding_id} belongs to another task"
+        )
     previous = str(_value(row, "status", "pending") or "pending")
     if previous == status:
         return FindingBatchResult(
