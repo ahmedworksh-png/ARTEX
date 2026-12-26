@@ -4,7 +4,11 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from artex.domain.findings import VERIFICATION_NOT_ASSESSED, VERIFICATION_VERIFIED
+from artex.domain.findings import (
+    VERIFICATION_NOT_ASSESSED,
+    VERIFICATION_UNVERIFIED,
+    VERIFICATION_VERIFIED,
+)
 from artex.domain.verification import VerificationAssessment
 from artex.persistence.findings import FindingStore
 from artex.persistence.report_verification import (
@@ -58,6 +62,10 @@ class ReportConnection:
             if self.owner_task is None:
                 return None
             return {"id": 77, "task_id": self.owner_task}
+        if "SELECT deleted_at FROM tasks WHERE id=$1 FOR UPDATE" in query:
+            return {"deleted_at": None}
+        if "SELECT state FROM task_archives WHERE task_id=$1" in query:
+            return None
         if "SELECT task_id FROM findings WHERE id=$1" in query:
             return {"task_id": self.owner_task}
         if "SELECT evidence_version FROM findings WHERE id=$1 FOR UPDATE" in query:
