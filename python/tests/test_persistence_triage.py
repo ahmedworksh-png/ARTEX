@@ -319,7 +319,7 @@ async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_e
     if not dsn:
         pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
     database = await Database.open(dsn, min_size=1, max_size=5)
-    await database.init_secrets(tmp_path / "triage-secret-keys", environment={})
+    await database.init_secrets(tmp_path / "test-secret-keys", environment={"ARTEX_SECRET_KEY": (b"t" * 32).hex()})
     exploration_id = task_id = finding_id = finding_node_id = invalid_goal_id = accepted_goal_id = 0
     try:
         suffix = uuid.uuid4().hex[:12]
