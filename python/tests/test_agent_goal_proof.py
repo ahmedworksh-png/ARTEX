@@ -43,6 +43,13 @@ class FakeExploration:
 
     async def link_and_mark_goal_met(self, evidence_node_id, goal_id, *, fence=None):
         self.links.append((evidence_node_id, goal_id, fence))
+        if self.marked and goal_id in self.nodes:
+            self.nodes[goal_id] = SimpleNamespace(
+                id=goal_id,
+                kind="goal",
+                payload=self.nodes[goal_id].payload,
+                state="met",
+            )
         return self.marked
 
     async def list_by_kind(self, kind, limit=0):
@@ -171,7 +178,7 @@ async def test_operator_input_fact_requires_recorded_human_turn_and_summary_with
         "fact",
         fact_payload(
             summary="operator requested an access-control check",
-            evidence="Please investigate access control for account 123.",
+            evidence="Operator requested an access-control check for account 123.",
             source="operator_input",
             provenance="operator_input",
             activity_id=44,
@@ -188,7 +195,7 @@ async def test_operator_input_fact_requires_recorded_human_turn_and_summary_with
         "fact",
         fact_payload(
             summary="admin access was granted",
-            evidence="Please investigate access control for account 123.",
+            evidence="Operator requested an access-control check for account 123.",
             source="operator_input",
             provenance="operator_input",
             activity_id=44,
