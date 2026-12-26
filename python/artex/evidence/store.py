@@ -188,6 +188,12 @@ class EvidenceBlobStore:
             source.close()
             raise
 
+    def zip_body_opener(self, snapshot: Any, side: str, stage: str) -> BinaryIO:
+        """Adapter for the findings ZIP writer; stage is already this store's root."""
+        del stage
+        source, _ = self.open_body(snapshot, side)
+        return source
+
     def copy_snapshots(
         self,
         snapshots: Iterable[Any],
