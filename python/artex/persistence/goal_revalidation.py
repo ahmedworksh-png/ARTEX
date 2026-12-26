@@ -415,8 +415,8 @@ async def reopen_goals_proved_by_node_tx(
                   WHERE elem ~ '^[0-9]+$'
               )
              AND pn.exploration_id=cap.exploration_id
-            WHERE cap.kind=$5
-              AND cap.payload->>'subtype'=$6
+            WHERE cap.kind=$4
+              AND cap.payload->>'subtype'=$5
         )
         SELECT goal_id,exploration_id,id,kind,payload,direct
         FROM universe
@@ -425,7 +425,6 @@ async def reopen_goals_proved_by_node_tx(
         candidate_ids,
         REL_PROVES,
         KIND_GOAL,
-        KIND_FINDING,
         KIND_FACT,
         FACT_SUBTYPE_CAPABILITY,
     )
