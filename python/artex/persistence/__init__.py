@@ -1,10 +1,16 @@
-"""PostgreSQL persistence infrastructure and migration contracts."""
+"""PostgreSQL persistence infrastructure, migrations and exploration repositories."""
 
 from artex.persistence.database import (
     Database,
     DatabaseOpenError,
     MAX_OPEN_CONNECTIONS,
     SCHEMA_MIGRATION_LOCK_KEY,
+)
+from artex.persistence.exploration import (
+    Constraint,
+    ExplorationStore,
+    Node,
+    TaskLaunchOptions,
 )
 from artex.persistence.migrations import (
     Migration,
@@ -15,12 +21,16 @@ from artex.persistence.migrations import (
 )
 
 __all__ = [
+    "Constraint",
     "Database",
     "DatabaseOpenError",
+    "ExplorationStore",
     "MAX_OPEN_CONNECTIONS",
     "Migration",
     "MigrationError",
+    "Node",
     "SCHEMA_MIGRATION_LOCK_KEY",
+    "TaskLaunchOptions",
     "apply_migrations",
     "load_migrations",
     "validate_migration_history",
