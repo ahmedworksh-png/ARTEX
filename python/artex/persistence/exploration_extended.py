@@ -219,6 +219,124 @@ def _inherited_intent_terminal(state: str) -> bool:
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
+    async def activity_matches_provenance(
+        self,
+        activity_id: int,
+        *,
+        want_operator: bool,
+    ) -> bool:
+        """Check a human turn or authoritative tool result in this exploration."""
+        if isinstance(activity_id, bool) or not isinstance(activity_id, int) or activity_id <= 0:
+            return False
+        if want_operator:
+            query = """
+                SELECT EXISTS(
+                    SELECT 1 FROM activity
+                    WHERE exploration_id=$1 AND id=$2
+                      AND worker='user' AND kind='user'
+                )
+            """
+        else:
+            query = """
+                SELECT EXISTS(
+                    SELECT 1 FROM activity
+                    WHERE exploration_id=$1 AND id=$2
+                      AND kind='tool_result'
+                      AND COALESCE(worker,'')<>'dnslog'
+                      AND COALESCE(metadata->>'source','')<>'target_response'
+                      AND COALESCE(metadata->>'oob_callback','')<>'true'
+                      AND COALESCE(metadata->>'kind','') NOT IN
+                          ('oob_callback','dnslog_oob_callback')
+                      AND NOT (
+                          COALESCE(tool,'')='dnslog'
+                          AND (
+                              COALESCE(summary,'') LIKE 'OOB DNSLog callback %'
+                              OR strpos(COALESCE(detail,''),'dnslog_oob ')>0
+                              OR strpos(COALESCE(detail,''),'dnslog_oob_callback')>0
+                          )
+                      )
+                )
+            """
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(query, self.exploration_id, activity_id)
+        return bool(value)
+
+    async def tool_result_contains_quoted_lines(
+        self,
+        activity_id: int,
+        quoted: tuple[str, ...] | list[str],
+    ) -> bool:
+        """Require every evidence line in one authoritative tool result."""
+        if isinstance(activity_id, bool) or not isinstance(activity_id, int) or activity_id <= 0:
+            return False
+        from artex.domain.provenance import evidence_lines_in
+
+        async with self.database.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                SELECT COALESCE(summary,'') AS summary,
+                       COALESCE(detail,'') AS detail
+                FROM activity
+                WHERE exploration_id=$1 AND id=$2
+                  AND kind='tool_result'
+                  AND COALESCE(worker,'')<>'dnslog'
+                  AND COALESCE(metadata->>'source','')<>'target_response'
+                  AND COALESCE(metadata->>'oob_callback','')<>'true'
+                  AND COALESCE(metadata->>'kind','') NOT IN
+                      ('oob_callback','dnslog_oob_callback')
+                  AND NOT (
+                      COALESCE(tool,'')='dnslog'
+                      AND (
+                          COALESCE(summary,'') LIKE 'OOB DNSLog callback %'
+                          OR strpos(COALESCE(detail,''),'dnslog_oob ')>0
+                          OR strpos(COALESCE(detail,''),'dnslog_oob_callback')>0
+                      )
+                  )
+                """,
+                self.exploration_id,
+                activity_id,
+            )
+        if row is None:
+            return False
+        return evidence_lines_in(str(row["detail"] or ""), quoted) or evidence_lines_in(
+            str(row["summary"] or ""),
+            quoted,
+        )
+
+    async def operator_activity_containing_quote(
+        self,
+        node_id: int,
+        quote: str,
+    ) -> int:
+        """Find a quoted human message attached to this intent in this task."""
+        if (
+            isinstance(node_id, bool)
+            or not isinstance(node_id, int)
+            or node_id <= 0
+            or not isinstance(quote, str)
+            or not quote
+        ):
+            return 0
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """
+                SELECT id
+                FROM activity
+                WHERE exploration_id=$1 AND node_id=$2
+                  AND worker='user' AND kind='user'
+                  AND (
+                      strpos(COALESCE(summary,''),$3)>0
+                      OR strpos(COALESCE(detail,''),$3)>0
+                  )
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                self.exploration_id,
+                node_id,
+                quote,
+            )
+        return int(value or 0)
+
     async def verify_finding_proof_for_node(
         self,
         node_id: int,
