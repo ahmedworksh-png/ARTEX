@@ -13,9 +13,9 @@ from artex.domain.findings import (
 )
 from artex.persistence.findings import FindingBatchResult
 from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
+from artex.persistence.counterevidence import FindingTaskOwnershipError
 from artex.persistence.traffic_locks import (
     FindingNotFoundError,
-    EvidenceWriteError,
     lock_finding_evidence_tx,
 )
 
@@ -25,10 +25,6 @@ GOAL_INVALIDATING_FINDING_STATUSES = frozenset({
     FINDING_DUPLICATE,
     FINDING_IGNORED,
 })
-
-
-class FindingTaskOwnershipError(EvidenceWriteError):
-    """A task-scoped operation targeted a finding owned by a different task."""
 
 
 def _value(row: Any, key: str, default: Any = None) -> Any:
