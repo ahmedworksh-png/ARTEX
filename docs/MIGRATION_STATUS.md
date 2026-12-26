@@ -60,27 +60,31 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 49. `c2a199a3` / `9cb00dae` — deterministic RSI lesson extraction and withdrawal: company/category scope, positive/negative/caution lessons, finding/retest evidence, dedupe keys, retained withdrawal history and transactional sync on triage changes.
 50. `4ee18c56` / `08d14e99` / `f5ef0715` — task lesson selection, company/category ranking, evidence rendering with Unicode rune limits, and `shadow`/`inject` usage logging via `Database.lesson_store()`.
 51. `92bd4170` / `a42cf5bd` / `81957693` — PostgreSQL integration and regression coverage for lesson scope, triage rollback, renderer boundaries, and stale proof fences.
+52. `46e7c7d8` / `77048554` — evidence-version-fenced POE report writes, report claim checks, automatic opt-in clean-room reservation, immutable evidence-version/POE/quote snapshots, and transactional notification/lesson effects.
+53. `8cfa288a` / `3b2ded92` / `f2c32274` — clean-room agent session runner, strict tool allowlist, conversation-bound retest tools, browser marker observation, replay-based server judgement, and mandatory source-task scope adapter.
+54. `8a6b87a0` / `e8a86322` / `76e5bcf3` / `9026c644` — read-only SQLite `ReplayCapturedStore` port with owner/time/method/origin/path matching, default-port normalization, decoded paths, and bounded keyset pagination; runner integration tests cover session replay attribution.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.18:
 
-- GitHub Actions run `51954619448` for commit `a42cf5bd72ad` completed successfully: **621 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
-- GitHub Actions run `51954543706` for commit `4ee18c56978a` passed 612 tests and the full compile/package/PostgreSQL workflow.
-- GitHub Actions run `51954463675` for commit `819576939ae2` passed 612 tests, including transactional rollback coverage for RSI lesson sync.
-- Earlier successful baselines include run `51954390122` (611 tests) and run `51954329509` (606 tests).
+- GitHub Actions run `51962123413` for commit `9026c644599b` completed successfully: **700 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with `schema.sql`, all 49 SQL migrations and embedded knowledge assets.
+- Run `51961873790` (commit `e8a86322ab53`) passed 691 tests with the same compile/package/PostgreSQL checks.
+- Run `51961693468` (commit `f2c32274350f`) passed 691 tests, including runner scope-adapter and fail-closed metadata checks.
+- Earlier successful report/clean-room baseline `51961347935` (commit `77048554f1f9`) passed 686 tests.
 - Ruff and mypy remain configured but have not been run as part of CI.
+
 ## Important limitations
 
 This is a migration foundation, not an operational ARTEX replacement. The following remain unported:
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. `FindingStore` has create/detail, verification, report-version stamping, report-stage transitions, node-payload mirroring, parameterized search/list, groups and dashboard statistics. The traffic evidence slice now includes task/archive/version locks, ownership-gated capture preparation, binding add/edit/remove/reorder, goal-proof revalidation, better-proof/control merging, body reads, snapshot install/export and conservative GC. Asset/company scoping, archived aggregates, human-triage side effects, retests and broader notification/lesson propagation remain incomplete.
+- Most domain-level PostgreSQL repository/store parity and Go DB methods remain. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. `FindingStore` now includes create/detail, verification, version-fenced report writes, stage transitions, status triage, goal revalidation, task-scoped bulk status changes, list/search/groups/dashboard, retest persistence, and deterministic RSI lesson extraction/selection/usage. Evidence-lock-aware finding deletion, asset/company filters/tree, archived aggregates and remaining DB methods are still incomplete.
 - HTTP API, authentication, SSE and frontend contract compatibility.
-- Recording MITM proxy, traffic replay/archive and evidence chain.
-- Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, several integrations, deployment and end-to-end parity remain unported. Reporting now has task Markdown, coverage gaps/residuals, single/bulk finding Markdown, ZIP exports and traffic attachment files; CSV export, safe filenames, claims scanning and canonical CWE validation are also present. Evidence has content-addressed storage, encrypted-header reads, binding lifecycle, goal revalidation, better-proof merge, snapshot installation and an offline ZIP verifier. The live capture engine, MITM proxy, rewrite execution, traffic replay and full API/server wiring remain unported. Configuration and secret initialization still need complete application lifecycle integration.
+- Live MITM capture/recording proxy, request/response rewrite execution and archive runtime. A read-only SQLite `ReplayCapturedStore` is now ported for attribution against an existing Go traffic index; it does not replace capture or the proxy.
+- Built-in sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation. The clean-room runner deliberately requires an injected source-task scope adapter and will refuse to start without one; the adapter and actual OS sandbox still need to be ported.
+- Notification delivery/worker dispatch, several integrations, the HTTP API/authentication/SSE layer, deployment and end-to-end parity remain unported. Report writes can reserve a clean-room conversation transactionally, and the Python runner can execute it when called by an integrating application; automatic server dispatch is not yet connected. Reporting now has task Markdown, coverage gaps/residuals, single/bulk finding Markdown, ZIP exports and traffic attachment files; CSV export, safe filenames, claims scanning and canonical CWE validation are also present. Evidence has content-addressed storage, encrypted-header reads, binding lifecycle, goal revalidation, better-proof merge, snapshot installation and an offline ZIP verifier. The live capture engine, MITM proxy, rewrite execution, automatic server dispatch and full API/server wiring remain unported. Read-only replay attribution against an existing SQLite traffic index is implemented, but no Python traffic producer exists yet. Configuration and secret initialization still need complete application lifecycle integration.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 
