@@ -421,6 +421,8 @@ async def test_clean_room_context_exposes_only_bounded_proof_exchanges_and_quote
 
 @pytest.mark.asyncio
 async def test_clean_room_context_rejects_normal_retests_and_missing_proof_bindings():
+    from types import SimpleNamespace
+
     import pytest
 
     connection = CleanRoomConnection()
