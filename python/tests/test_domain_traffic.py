@@ -33,7 +33,7 @@ def test_normalize_traffic_refs_trims_ids_defaults_roles_and_keeps_first():
     )
 
 
-@pytest.mark.parametrize("traffic_id", ("", " ", "\\t", "\\n"))
+@pytest.mark.parametrize("traffic_id", ("", " ", "\t", "\n"))
 def test_normalize_traffic_refs_rejects_empty_ids(traffic_id):
     with pytest.raises(TrafficReferenceError, match="traffic_id must not be empty"):
         normalize_traffic_refs((TrafficRef(traffic_id),))
