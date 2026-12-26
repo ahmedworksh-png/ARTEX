@@ -370,7 +370,7 @@ async def test_retry_after_beyond_max_delay_pauses_but_does_not_retry():
 
 
 @pytest.mark.asyncio
-async def test_cancellation_before_send_releases_host_slot_and_returns_last_token():
+async def test_acquire_cancellation_releases_host_slot_and_refunds_latest_reservation():
     governor = Governor(
         Profile("test", 0.1, 1, 1, 1, 0, 0, 0, 0, 0)
     )
@@ -378,14 +378,17 @@ async def test_cancellation_before_send_releases_host_slot_and_returns_last_toke
     state = governor._hosts["api.example.test"]
     assert state.tokens == 0
 
-    task = asyncio.create_task(governor.wait("api.example.test"))
+    task = asyncio.create_task(governor.acquire("api.example.test"))
     await asyncio.sleep(0.01)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
     assert state.slots._value == 1
-    assert state.tokens >= 1
+    # Refunding the cancelled latest reservation restores the balance that
+    # existed before reservation (approximately zero, not a fresh burst token).
+    assert state.tokens >= 0
+    assert state.tokens < 0.01
 
 
 @pytest.mark.asyncio
