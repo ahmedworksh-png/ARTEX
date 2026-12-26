@@ -13,6 +13,17 @@ from artex.persistence.traffic_locks import (
 )
 
 FINDING_RETEST_AGENT_KEY = "retester"
+CLEAN_ROOM_PASSED = "passed"
+CLEAN_ROOM_SUPERSEDED = "a later report did not pass the evidence check"
+CLEAN_ROOM_MESSAGE = (
+    "Please reproduce one HTTP exchange in isolation. First call "
+    "get_finding_retest_context: it returns the exchange, what its response "
+    "must show, and the rules of this session. Then send it yourself, run a "
+    "control, and finally call record_finding_retest_result to save the conclusion."
+)
+CLEAN_ROOM_NOTES = (
+    "Started by the server: clean-room re-verification before the finding is marked verified."
+)
 RETEST_VERDICTS = frozenset({"", "reproduced", "fixed", "inconclusive"})
 RETEST_ACTIVE_STATUSES = frozenset({"pending", "running"})
 RETEST_TERMINAL_STATUSES = frozenset({"completed", "failed", "stopped"})
@@ -59,9 +70,50 @@ class FindingRetest:
     finished_at: datetime | None
     snapshot: Any = None
 
+    def clean_room(self) -> CleanRoomRecord | None:
+        """Return the immutable clean-room record, or None for a normal retest."""
+        snapshot = _decode_json(self.snapshot)
+        if not isinstance(snapshot, dict):
+            return None
+        value = snapshot.get("clean_room")
+        if not isinstance(value, dict):
+            return None
+        try:
+            quotes = value.get("quotes", [])
+            if not isinstance(quotes, list) or any(not isinstance(q, str) for q in quotes):
+                return None
+            return CleanRoomRecord(
+                evidence_version=int(value["evidence_version"]),
+                poe_level=int(value["poe_level"]),
+                quotes=tuple(quotes),
+                outcome=str(value.get("outcome", "") or ""),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def active(self) -> bool:
+        return self.status in RETEST_ACTIVE_STATUSES
+
     def initial_message(self) -> str:
-        """Return the immutable first prompt for the retest conversation."""
+        """Return the immutable first prompt for this retest conversation."""
+        if self.clean_room() is not None:
+            return CLEAN_ROOM_MESSAGE
         return _initial_message(self.finding_id, self.notes)
+
+
+@dataclass(frozen=True, slots=True)
+class CleanRoomRecord:
+    evidence_version: int
+    poe_level: int
+    quotes: tuple[str, ...]
+    outcome: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CleanRoomRun:
+    retest_id: int
+    status: str
+    record: CleanRoomRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,12 +221,31 @@ class FindingRetestStore:
         self,
         finding_id: int,
         notes: str = "",
+        *,
+        clean_room: CleanRoomRecord | None = None,
     ) -> CreateFindingRetestResult:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
             raise ValueError("finding_id must be a positive integer")
         if not isinstance(notes, str):
             raise TypeError("notes must be a string")
         normalized_notes = notes.strip()
+        if clean_room is not None:
+            if not isinstance(clean_room, CleanRoomRecord):
+                raise TypeError("clean_room must be CleanRoomRecord or None")
+            if (
+                isinstance(clean_room.evidence_version, bool)
+                or not isinstance(clean_room.evidence_version, int)
+                or clean_room.evidence_version < 0
+            ):
+                raise ValueError("clean-room evidence_version must be a non-negative integer")
+            if (
+                isinstance(clean_room.poe_level, bool)
+                or not isinstance(clean_room.poe_level, int)
+                or not 0 <= clean_room.poe_level <= 4
+            ):
+                raise ValueError("clean-room poe_level must be between 0 and 4")
+            if any(not isinstance(quote, str) or not quote.strip() for quote in clean_room.quotes):
+                raise ValueError("clean-room quotes must be non-empty strings")
 
         async with self.database.transaction() as connection:
             await connection.execute(
@@ -186,6 +257,7 @@ class FindingRetestStore:
                 """
                 SELECT
                     COALESCE(NULLIF(f.name,''),NULLIF(f.vulnclass,''),'Uncategorized') AS title,
+                    f.evidence_version,
                     jsonb_build_object(
                         'finding',to_jsonb(f),
                         'assets',COALESCE((
@@ -218,6 +290,13 @@ class FindingRetestStore:
                 """,
                 finding_id,
             )
+            if clean_room is not None:
+                current_version = int(_value(source, "evidence_version", 0) or 0)
+                if current_version != clean_room.evidence_version:
+                    raise FindingRetestError(
+                        "finding evidence changed before clean-room retest reservation"
+                    )
+
             if active is not None:
                 return CreateFindingRetestResult(
                     retest=_retest(active),
@@ -226,6 +305,14 @@ class FindingRetestStore:
                 )
 
             title = _truncate_runes(str(_value(source, "title", "") or "Uncategorized"), 100)
+            snapshot = _decode_json(_value(source, "snapshot", {}))
+            if clean_room is not None:
+                snapshot["clean_room"] = {
+                    "evidence_version": clean_room.evidence_version,
+                    "poe_level": clean_room.poe_level,
+                    "quotes": list(clean_room.quotes),
+                }
+                normalized_notes = CLEAN_ROOM_NOTES
             conversation = await connection.fetchrow(
                 """
                 INSERT INTO conversations(agent_key,title,target_gate)
@@ -257,7 +344,7 @@ class FindingRetestStore:
                 int(_value(conversation, "id", 0)),
                 normalized_notes,
                 json.dumps(
-                    _decode_json(_value(source, "snapshot", {})),
+                    snapshot,
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ),
@@ -273,10 +360,14 @@ class FindingRetestStore:
                 int(_value(conversation, "id", 0)),
                 FINDING_RETEST_AGENT_KEY,
                 f"Please retest vulnerability #{finding_id}",
-                _initial_message(finding_id, normalized_notes),
+                (
+                    CLEAN_ROOM_MESSAGE
+                    if clean_room is not None
+                    else _initial_message(finding_id, normalized_notes)
+                ),
             )
             return CreateFindingRetestResult(
-                retest=_retest(retest_row, snapshot=_value(source, "snapshot")),
+                retest=_retest(retest_row, snapshot=snapshot),
                 conversation=_conversation(conversation),
                 created=True,
             )
