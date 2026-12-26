@@ -62,6 +62,10 @@ class RecordConnection:
 
     async def fetchrow(self, query, *args):
         self.calls.append(("fetchrow", query, args))
+        if "SELECT deleted_at FROM tasks" in query:
+            return {"deleted_at": None}
+        if "SELECT state FROM task_archives" in query:
+            return None
         if "SELECT exploration_id FROM tasks" in query:
             return {"exploration_id": self.task_exploration_id} if self.task_exists else None
         if "SELECT evidence_version, report_evidence_version" in query:
