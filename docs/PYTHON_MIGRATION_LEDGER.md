@@ -1,0 +1,118 @@
+# ARTEX Go to Python migration ledger
+
+Working branch: migration/go-to-python  
+Source repository: BaaRai/ARTEX  
+Fork: ahmedworksh-png/ARTEX  
+Source revision: c145855090a43d817fc22288e8eb15a6238e8199 (main tree at audit time)  
+License: preserve the repository's AGPL-3.0 license and required notices.
+
+## Ground-truth inventory
+
+The audited Git tree contains 2,890 entries (2,671 files and 219 directories):
+
+- 1,889 Go files: 660 non-test implementation files and 1,229 _test.go files.
+- 20,488,175 bytes of Go source and test content.
+- 47 existing Python files. They are utilities, skill scripts, browser scripts and the
+  JEPA service; they do not constitute a Python port of the application backend.
+- The frontend is primarily TypeScript/TSX (Next.js/React). It remains the frontend;
+  this migration targets the Go backend and Go-owned services.
+
+### Go package inventory
+
+Counts include implementation and test files. Test counts are shown separately.
+
+| Package | Go files | Tests | Primary Python destination |
+|---|---:|---:|---|
+| server | 543 | 376 | artex/api, artex/application, artex/realtime |
+| agent | 399 | 258 | artex/agents, artex/planning, artex/execution |
+| db | 286 | 176 | artex/persistence, artex/migrations |
+| traffic | 171 | 104 | artex/traffic |
+| sandbox | 108 | 88 | artex/sandbox |
+| intercept | 94 | 60 | artex/authorization, artex/intercept |
+| notify | 46 | 27 | artex/notifications |
+| cmd | 33 | 16 | artex/cli, artex/services |
+| jepa | 21 | 10 | artex/jepa (evaluate whether model service remains separate) |
+| wire | 16 | 11 | artex/wire |
+| report | 12 | 9 | artex/reporting |
+| sourceintel | 12 | 6 | artex/sourceintel |
+| chatbridge | 11 | 5 | artex/chatbridge |
+| landlock | 11 | 5 | artex/sandbox/linux |
+| llmrec | 11 | 7 | artex/llm/recording |
+| config | 10 | 8 | artex/config |
+| egress | 10 | 6 | artex/egress |
+| evidence | 10 | 5 | artex/evidence |
+| android | 9 | 3 | artex/android |
+| guard | 9 | 8 | artex/authorization/hooks |
+| mcphttp | 9 | 7 | artex/mcp |
+| enrich | 8 | 7 | artex/enrichment |
+| sidequestion | 8 | 4 | artex/operator_interaction |
+| llmpool | 7 | 5 | artex/llm/pool |
+| archivestore | 5 | 4 | artex/archive |
+| llmpolicy | 5 | 2 | artex/llm/policy |
+| ghidra | 3 | 2 | artex/integrations/ghidra |
+| oob | 3 | 1 | artex/oob |
+| telemetry | 3 | 1 | artex/telemetry |
+| knowledge | 2 | 1 | artex/knowledge |
+| hardening | 1 | 1 | artex/hardening |
+| deploy | 1 | 0 | deployment assets; do not translate blindly |
+
+## Critical transitive Go dependency: Norma
+
+ARTEX imports github.com/Autumn-27/norma, replaced in its go.mod with
+github.com/BaaRai/Norma v0.4.15. Norma is not a small helper: its audited tree has
+238 Go files across llm, tool, harness, agentcore, permission, compaction, memory,
+skill, mcp, subagent, coordinator, hook, plan, and transcript.
+
+A native Python port must replace every ARTEX-used Norma contract. Leaving a Go
+Norma sidecar or shelling out to Go would violate the requested independent Python
+runtime. Norma's tests and wire contracts must be translated into Python contract
+and parity tests, not merely copied as filenames.
+
+## Architecture facts confirmed from docs/ARCHITECTURE.md and source
+
+1. Two persistent linked graphs: asset graph and exploration graph; evidence anchors
+   connect findings to assets and archived traffic.
+2. Task lifecycle: create task and scope, create exploration graph, event-driven
+   planner, intent frontier, concurrent workers, facts/findings/evidence write-back,
+   then explicit goal proof.
+3. Planner is the sole intent generator. Workers claim one intent, execute it, write
+   observations back, and stop; they do not autonomously generate new directions.
+4. The server exposes a large HTTP API and SSE/event broadcaster; the frontend is
+   a separate Next.js application.
+5. Security boundaries include untrusted tool-output framing, argv grammar, approval
+   gate, target gate, DNS pinning at dial time, redirect revalidation, egress governor,
+   secret encryption, audit history and task deletion barriers.
+6. ARTEX uses PostgreSQL plus numbered SQL migrations; migration ordering and
+   immutable published migrations must be preserved.
+
+## Current Python implementation status
+
+| Area | Status | Evidence |
+|---|---|---|
+| Python package/build metadata | Foundation added | pyproject.toml |
+| Typed domain records | Foundation added; schema parity incomplete | python/artex/domain/models.py |
+| Conservative scope policy | Initial primitive only; NOT full network authorization parity | python/artex/domain/scope.py, tests |
+| Execution budget ledger | Initial primitive only; integration parity incomplete | python/artex/runtime/budget.py, tests |
+| Norma Python replacement | Not started | Must be completed before agent runtime parity |
+| Planner / Worker / Goals / MainAgent | Not started | Go source audited; no parity yet |
+| PostgreSQL stores and migrations | Not started | Schema and Go stores not yet translated |
+| HTTP API / SSE | Not started | Server package inventory complete, routes not mapped |
+| Traffic MITM / replay / archive | Not started | Must preserve evidence semantics and TLS behavior |
+| Sandbox / egress / Landlock | Not started | Security-critical; no unsafe substitute acceptable |
+| Notifications / MCP / provider pool | Not started | Integration mapping pending |
+| Frontend compatibility | Not started | Existing Next.js contract must remain stable |
+| End-to-end parity | Not started | No parity claim is made |
+
+## Required migration gates
+
+A component is complete only when all of the following are true:
+
+- Its Go public behavior and data contracts have been documented.
+- Python implementation exists and has strict typing.
+- Positive, negative, boundary and failure-mode tests have been ported.
+- Wire, persistence and configuration compatibility tests pass where applicable.
+- Security behavior is equal or demonstrably stricter without functional breakage.
+- The component runs without a Go binary or Go library.
+- Its row in this ledger is updated with test evidence and commit SHA.
+
+No Go package may be marked migrated because a similarly named Python module exists.
