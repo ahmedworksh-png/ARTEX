@@ -1,0 +1,434 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+import pytest
+
+from artex.persistence.finding_proof import (
+    FindingProofFence,
+    FindingProofVerificationError,
+    link_and_mark_goal_met,
+    verify_finding_proof_for_node,
+)
+from artex.persistence.exploration_extended import ExplorationStore
+from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
+
+
+class ProofConnection:
+    def __init__(
+        self,
+        *,
+        finding=None,
+        bindings=(),
+        assets=(),
+        goal_exists=True,
+    ):
+        self.finding = finding
+        self.bindings = tuple(bindings)
+        self.assets = tuple(assets)
+        self.goal_exists = goal_exists
+        self.calls = []
+        self.edges = []
+        self.goal_updates = []
+        self.fail_edge = False
+
+    async def execute(self, query, *args):
+        self.calls.append(("execute", query, args))
+        if "INSERT INTO exploration_edges" in query:
+            if self.fail_edge:
+                raise RuntimeError("edge insert failed")
+            self.edges.append(args)
+        return "OK"
+
+    async def fetchrow(self, query, *args):
+        self.calls.append(("fetchrow", query, args))
+        if "FROM findings" in query and "WHERE node_id=$1" in query:
+            return self.finding
+        if "FROM findings" in query and "WHERE id=$1" in query and "FOR UPDATE" in query:
+            return self.finding
+        raise AssertionError(f"unexpected fetchrow: {query}")
+
+    async def fetch(self, query, *args):
+        self.calls.append(("fetch", query, args))
+        if "FROM finding_traffic_bindings AS b" in query:
+            return self.bindings
+        if "FROM assets" in query:
+            return self.assets
+        raise AssertionError(f"unexpected fetch: {query}")
+
+    async def fetchval(self, query, *args):
+        self.calls.append(("fetchval", query, args))
+        if "UPDATE exploration_nodes" in query and "state='met'" in query:
+            self.goal_updates.append(args)
+            return 900 if self.goal_exists else None
+        raise AssertionError(f"unexpected fetchval: {query}")
+
+
+class ProofDatabase:
+    def __init__(self, connection):
+        self.connection = connection
+        self.committed = False
+        self.rolled_back = False
+        self.released = False
+
+    @asynccontextmanager
+    async def acquire(self):
+        try:
+            yield self.connection
+        finally:
+            self.released = True
+
+    @asynccontextmanager
+    async def transaction(self):
+        try:
+            yield self.connection
+        except BaseException:
+            self.rolled_back = True
+            raise
+        else:
+            self.committed = True
+
+
+def _finding(*, assets=(10,), version=6, status="confirmed"):
+    return {
+        "id": 77,
+        "evidence_version": version,
+        "asset_ids": list(assets),
+        "status": status,
+    }
+
+
+def _binding(
+    *,
+    role="proof",
+    traffic_id="capture-1",
+    url="https://api.target.example/orders/7",
+):
+    return {
+        "source_traffic_id": traffic_id,
+        "url": url,
+        "role": role,
+    }
+
+
+def _asset(
+    *,
+    id=10,
+    type="http_service",
+    domain="api.target.example",
+    ip="",
+    bound_domains=(),
+    url="",
+):
+    return {
+        "id": id,
+        "type": type,
+        "domain": domain,
+        "ip": ip,
+        "bound_domains": list(bound_domains),
+        "url": url,
+    }
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_matches_task_asset_and_capture_exchange():
+    connection = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(),),
+        assets=(_asset(),),
+    )
+    database = ProofDatabase(connection)
+    seen = []
+
+    async def exchange_exists(traffic_id):
+        seen.append(traffic_id)
+        return traffic_id == "capture-1"
+
+    result = await verify_finding_proof_for_node(
+        database,
+        123,
+        exchange_exists,
+    )
+
+    assert result.proven is True
+    assert result.finding_id == 77
+    assert result.evidence_version == 6
+    assert result.matched_traffic_ids == ("capture-1",)
+    assert result.proof_traffic_ids == ("capture-1",)
+    assert seen == ["capture-1"]
+    assert database.released
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_allows_supporting_only_as_fallback():
+    connection = ProofConnection(
+        finding=_finding(),
+        bindings=(
+            _binding(role="supporting", traffic_id="support-1"),
+            _binding(role="baseline", traffic_id="baseline-1"),
+        ),
+        assets=(_asset(),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(connection),
+        123,
+        lambda traffic_id: True,
+    )
+    assert result.proven is True
+    assert result.matched_traffic_ids == ("support-1",)
+
+
+@pytest.mark.asyncio
+async def test_explicit_proof_never_falls_back_to_matching_supporting_when_filtered():
+    connection = ProofConnection(
+        finding=_finding(),
+        bindings=(
+            _binding(role="proof", traffic_id="explicit", url="https://foreign.example/"),
+            _binding(role="supporting", traffic_id="support", url="https://api.target.example/"),
+        ),
+        assets=(_asset(),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(connection),
+        123,
+        lambda traffic_id: True,
+    )
+    assert result.proven is False
+    assert result.matched_traffic_ids == ()
+    assert "host does not match" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_baseline_only_never_proves_and_missing_capture_is_not_proven():
+    baseline = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(role="baseline"),),
+        assets=(_asset(),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(baseline),
+        123,
+        lambda _: True,
+    )
+    assert result.proven is False
+    assert "only baseline" in result.reason
+
+    missing = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(),),
+        assets=(_asset(),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(missing),
+        123,
+        lambda _: False,
+    )
+    assert result.proven is False
+    assert "does not exist" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_fails_closed_when_capture_checker_missing_or_errors():
+    connection = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(),),
+        assets=(_asset(),),
+    )
+    with pytest.raises(FindingProofVerificationError, match="unavailable"):
+        await verify_finding_proof_for_node(
+            ProofDatabase(connection),
+            123,
+            None,
+        )
+
+    async def broken(_traffic_id):
+        raise RuntimeError("capture backend offline")
+
+    with pytest.raises(FindingProofVerificationError, match="capture lookup failed"):
+        await verify_finding_proof_for_node(
+            ProofDatabase(connection),
+            123,
+            broken,
+        )
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_requires_linked_assets_and_asset_hosts():
+    no_assets = ProofConnection(
+        finding=_finding(assets=()),
+        bindings=(_binding(),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(no_assets),
+        123,
+        lambda _: True,
+    )
+    assert result.proven is False
+    assert "asset_ids is empty" in result.reason
+
+    no_hosts = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(),),
+        assets=(_asset(domain="", ip="", url="", bound_domains=()),),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(no_hosts),
+        123,
+        lambda _: True,
+    )
+    assert result.proven is False
+    assert "no host" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_accepts_root_domain_subdomain_and_bound_domain():
+    root = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(url="https://api.child.corp.example/orders/1"),),
+        assets=(
+            _asset(type="root_domain", domain="corp.example"),
+        ),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(root),
+        123,
+        lambda _: True,
+    )
+    assert result.proven is True
+
+    bound = ProofConnection(
+        finding=_finding(),
+        bindings=(_binding(url="https://legacy.example.net/orders/1"),),
+        assets=(
+            _asset(domain="", bound_domains=("legacy.example.net",)),
+        ),
+    )
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(bound),
+        123,
+        lambda _: True,
+    )
+    assert result.proven is True
+
+
+@pytest.mark.asyncio
+async def test_verify_finding_proof_reports_missing_node_finding_without_capture_lookup():
+    connection = ProofConnection(finding=None)
+    called = []
+
+    def checker(_traffic_id):
+        called.append(True)
+        return True
+
+    result = await verify_finding_proof_for_node(
+        ProofDatabase(connection),
+        123,
+        checker,
+    )
+    assert result.proven is False
+    assert result.finding_id == 0
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_link_and_mark_goal_met_inserts_proves_edge_and_uses_fence():
+    connection = ProofConnection(finding={
+        "evidence_version": 6,
+        "status": "confirmed",
+    })
+    database = ProofDatabase(connection)
+
+    marked = await link_and_mark_goal_met(
+        database,
+        77,
+        123,
+        900,
+        FindingProofFence(77, 6),
+    )
+
+    assert marked is True
+    assert database.committed and not database.rolled_back
+    assert connection.calls[0][2] == (FINDING_EVIDENCE_LOCK_KEY,)
+    assert connection.edges == [(77, 123, "proves", 900)]
+    assert connection.goal_updates == [(900, 77, "goal")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "finding, fence, reason",
+    (
+        (None, FindingProofFence(77, 6), "missing"),
+        ({"evidence_version": 7, "status": "confirmed"}, FindingProofFence(77, 6), "stale"),
+        ({"evidence_version": 6, "status": "false_positive"}, FindingProofFence(77, 6), "triaged"),
+        ({"evidence_version": 6, "status": "duplicate"}, FindingProofFence(77, 6), "duplicate"),
+        ({"evidence_version": 6, "status": "ignored"}, FindingProofFence(77, 6), "ignored"),
+    ),
+)
+async def test_link_and_mark_goal_met_refuses_missing_stale_or_invalidated_fence(
+    finding,
+    fence,
+    reason,
+):
+    connection = ProofConnection(finding=finding)
+    database = ProofDatabase(connection)
+
+    marked = await link_and_mark_goal_met(database, 77, 123, 900, fence)
+
+    assert marked is False, reason
+    assert database.committed and not database.rolled_back
+    assert connection.edges == []
+    assert connection.goal_updates == []
+
+
+@pytest.mark.asyncio
+async def test_link_and_mark_goal_met_rolls_back_edge_if_goal_is_missing():
+    connection = ProofConnection(finding=None, goal_exists=False)
+    database = ProofDatabase(connection)
+
+    marked = await link_and_mark_goal_met(database, 77, 123, 900)
+
+    assert marked is False
+    assert database.rolled_back
+    assert not database.committed
+    assert connection.edges == [(77, 123, "proves", 900)]
+    assert connection.goal_updates == [(900, 77, "goal")]
+
+
+@pytest.mark.asyncio
+async def test_exploration_store_verify_and_link_passes_evidence_version_fence():
+    connection = ProofConnection(
+        finding=_finding(version=13),
+        bindings=(_binding(),),
+        assets=(_asset(),),
+    )
+    database = ProofDatabase(connection)
+    store = ExplorationStore(database, 77)
+
+    check, marked = await store.verify_and_link_finding_proof(
+        123,
+        900,
+        lambda _traffic_id: True,
+    )
+
+    assert check.proven is True
+    assert check.evidence_version == 13
+    assert marked is True
+    assert connection.edges == [(77, 123, "proves", 900)]
+    fence_row = next(
+        call for call in connection.calls
+        if call[0] == "fetchrow" and "FOR UPDATE" in call[1]
+    )
+    assert fence_row[2] == (check.finding_id,)
+
+
+def test_proof_fence_rejects_boolean_and_invalid_values():
+    database = ProofDatabase(ProofConnection())
+    for bad in (
+        FindingProofFence(True, 1),
+        FindingProofFence(1, True),
+        FindingProofFence(0, 1),
+        FindingProofFence(1, -1),
+    ):
+        with pytest.raises(ValueError):
+            import asyncio
+            asyncio.run(link_and_mark_goal_met(database, 1, 1, 1, bad))
