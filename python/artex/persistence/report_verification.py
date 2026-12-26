@@ -13,8 +13,10 @@ from artex.domain.findings import (
     normalize_severity,
 )
 from artex.domain.verification import (
+    VERIFICATION_MIN_QUOTE_RUNES,
     VerificationAssessment,
     assess_finding_verification,
+    normalize_evidence_text,
 )
 from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
 from artex.persistence.finding_retests import (
