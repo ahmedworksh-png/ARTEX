@@ -157,6 +157,55 @@ class GoalsDecomposer:
         self.verification_guidance = verification_guidance.strip()
         self.emit = emit
 
+    @classmethod
+    async def for_task(
+        cls,
+        provider: CompletionProvider | None,
+        database: Any,
+        task_id: int,
+        *,
+        scope_writer: AssetScopeWriter | None = None,
+        scope_guard: AssetScopeGuard | None = None,
+        max_tokens: int = 0,
+        verification_guidance: str = "",
+        emit: Callable[[AgentEvent], None] | None = None,
+    ) -> GoalsDecomposer:
+        """Bind a decomposer to the exploration graph owned by a live task."""
+        if isinstance(task_id, bool) or not isinstance(task_id, int) or task_id <= 0:
+            raise ValueError("task_id must be a positive integer")
+        if database is None or not callable(getattr(database, "acquire", None)):
+            raise TypeError("database must provide async acquire()")
+        async with database.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                SELECT exploration_id
+                FROM tasks
+                WHERE id=$1
+                  AND deleted_at IS NULL
+                  AND archived_at IS NULL
+                """,
+                task_id,
+            )
+        if row is None:
+            raise GoalDecompositionTaskUnavailable(
+                f"task {task_id} does not exist, is deleted, or is archived"
+            )
+        exploration_id = int(row["exploration_id"])
+        if exploration_id <= 0:
+            raise GoalDecompositionTaskUnavailable(
+                f"task {task_id} has no valid exploration"
+            )
+        return cls(
+            provider,
+            database.exploration(exploration_id),
+            task_id=task_id,
+            scope_writer=scope_writer,
+            scope_guard=scope_guard,
+            max_tokens=max_tokens,
+            verification_guidance=verification_guidance,
+            emit=emit,
+        )
+
     def _goal_tool(self) -> BuiltTool:
         async def add_one(item: Any) -> tuple[int, str | None, str]:
             if not isinstance(item, dict):
