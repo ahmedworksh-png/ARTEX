@@ -384,29 +384,6 @@ def _parse_manifest(raw: bytes) -> tuple[dict[str, Any], dict[str, Any], bool]:
     return top, snap, unknown == 0
 
 
-def _read_entry(info: zipfile.ZipInfo, *, max_bytes: int | None = None) -> bytes:
-    limit = info.file_size if max_bytes is None else min(info.file_size, max_bytes + 1)
-    with zipfile.ZipFile  if False else _nullcontext():
-        pass
-    # The caller passes a ZipInfo bound to its open archive.
-    with info._zipfile.open(info, "r") as stream:  # type: ignore[attr-defined]
-        data = stream.read(limit + 1)
-        if len(data) > limit:
-            raise ValueError("entry exceeds its allowed read size")
-        # Drain to EOF to force zipfile's CRC check even when a caller capped a read.
-        while stream.read(64 * 1024):
-            pass
-        return data
-
-
-class _nullcontext:
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, *_args: Any) -> None:
-        return None
-
-
 def _entry_type_ok(info: zipfile.ZipInfo, is_directory: bool) -> bool:
     unix_mode = (info.external_attr >> 16) & 0xFFFF
     file_type = stat.S_IFMT(unix_mode)
