@@ -46,24 +46,24 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 35. `9bc2b9e7` / `21867472` — locked finding-traffic reads, encrypted-header opening, staged metadata/body copy and integrated ZIP export.
 36. `d85211bc` — Go-compatible snapshot normalization and SHA-256 identity calculation with Go-generated golden values.
 37. `1f77813e` / `a36cb7e7` — bounded offline ZIP verifier and `artex-verify-evidence` CLI for path, manifest, identity, HTTP/raw-body, CRC, limits and optional trusted-pin checks.
+38. `27feaa1c` / `2af76c00` — advisory-lock snapshot lifecycle collection: mark unreferenced snapshots, remove them after grace, then remove old unreferenced body blobs.
+39. `45db309c` / `37d03f22` — task-owned capture preparation with body hash/length verification, Go snapshot identity and rewrite provenance; `bind_refs` rechecks task ownership and evidence version after preparation.
+40. `2ab99726` / `41a3ef06` — binding detail reads, verified body streaming after releasing the DB lock, and portable snapshot installation through a metadata-restore callback.
+41. `b11e3a13` / `75a10b0f` — strict Fetch-style CORS Origin/ACAO validation and raw-header parsing for CORS proof.
+42. `7a812a27` / `cd66ebac` — better-proof/control evidence selection, duplicate-report evidence merge, and atomic task-owned traffic binding with goal revalidation and graph POC synchronization.
+43. `92fb5d1b` / `3768ffea` — public package exports for CORS and better-proof services.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51945637595` for `75d9ada5` completed successfully: 398 tests, Python compilation, PostgreSQL 16 integration and wheel packaging with all 49 SQL migrations and embedded knowledge assets. This validates the JSON-depth and Go null-semantics change; a newer verifier parity test batch is still running.
-- GitHub Actions run `51945585779` for `7fafbc83` completed successfully: 398 tests, Python compilation and wheel packaging.
-- Earlier GitHub Actions run `51939613876` for `f4d17792` completed successfully: 291 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
-- GitHub Actions run `51939075069` for `5a4856f5` completed successfully: 212 tests, Python compilation, PostgreSQL 16 migrations and wheel packaging.
-- GitHub Actions run `51938425728` for `65c4ff84` completed successfully: 195 tests, Python compilation and wheel packaging.
-- GitHub Actions run `51938642208` for `5060fce5` completed successfully: 202 tests, Python compilation and wheel packaging.
-- GitHub Actions run `51937839767` for `5ee2683b` completed successfully: 185 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
-- GitHub Actions run `51937679593` for `ed21f64d` completed successfully.
-- GitHub Actions run `51934739317` for `12e6f459` completed successfully.
+- GitHub Actions run `51948339268` for commit `3768ffea` completed successfully: **560 tests passed**, Python bytecode compilation, PostgreSQL 16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
+- GitHub Actions run `51948333833` for commit `92fb5d1b` completed successfully with the same 560-test suite and packaging checks.
+- GitHub Actions run `51948296609` for commit `e8e35a33` completed successfully: 560 tests passed, Python compilation, and all 49 migrations/knowledge assets verified in the wheel.
+- GitHub Actions run `51947718008` for commit `41a3ef06` completed successfully: 488 tests passed, including staged snapshot installation and binding/body read tests.
+- GitHub Actions run `51947633589` for commit `37d03f22` completed successfully: 478 tests passed, Python compilation and wheel build.
+- Earlier successful baselines: run `51947062320` passed 470 tests; run `51945672500` passed 404 tests; run `51939613876` passed 291 tests.
 - Ruff and mypy remain configured but have not been run as part of CI.
-- Python bytecode compilation passed.
-- GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
-- Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
 ## Important limitations
 
@@ -71,11 +71,11 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. An initial `FindingStore` now handles finding insert/detail reads, verification, report-version stamping, report-stage batch transitions, atomic node-payload mirrors, parameterized list filters/search/pagination, task-group aggregates and live dashboard statistics. Asset/company scoping, archived aggregates, triage side effects, deletion/evidence locks, report rendering/exports, traffic binding lifecycle and retests remain unported.
+- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. `FindingStore` has create/detail, verification, report-version stamping, report-stage transitions, node-payload mirroring, parameterized search/list, groups and dashboard statistics. The traffic evidence slice now includes task/archive/version locks, ownership-gated capture preparation, binding add/edit/remove/reorder, goal-proof revalidation, better-proof/control merging, body reads, snapshot install/export and conservative GC. Asset/company scoping, archived aggregates, human-triage side effects, retests and broader notification/lesson propagation remain incomplete.
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, several integrations, deployment and end-to-end parity remain unported. Reporting now has task Markdown, coverage gaps/residuals, single/bulk finding Markdown, ZIP exports and traffic attachment files; CSV export, safe filenames, claims scanning and canonical CWE validation are also present. Evidence has content-addressed storage, encrypted-header reads and an offline ZIP verifier. Capture-time proxy/replay, binding mutation and reference-safe retention remain unported. Configuration and secret initialization still need full API/server/deployment lifecycle integration.
+- Notifications, several integrations, deployment and end-to-end parity remain unported. Reporting now has task Markdown, coverage gaps/residuals, single/bulk finding Markdown, ZIP exports and traffic attachment files; CSV export, safe filenames, claims scanning and canonical CWE validation are also present. Evidence has content-addressed storage, encrypted-header reads, binding lifecycle, goal revalidation, better-proof merge, snapshot installation and an offline ZIP verifier. The live capture engine, MITM proxy, rewrite execution, traffic replay and full API/server wiring remain unported. Configuration and secret initialization still need complete application lifecycle integration.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 
