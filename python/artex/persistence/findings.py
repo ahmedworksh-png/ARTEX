@@ -1,0 +1,172 @@
+"""PostgreSQL repository for standalone ARTEX findings and report quality."""
+from __future__ import annotations
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Iterable
+from artex.domain.findings import REPORT_STATES, VERIFICATION_STATUSES, normalize_severity, resolve_finding_name
+from artex.persistence.exploration import _affected_rows
+
+@dataclass(frozen=True, slots=True)
+class FindingRecord:
+    id:int; task_id:int|None; node_id:int|None; vulnclass:str; name:str; severity:str
+    summary:str; evidence:str; worker:str; asset_ids:tuple[int,...]; status:str; report_state:str
+    created_at:datetime; task_description:str; evidence_version:int; report_evidence_version:int
+    poe_level:int; verification_status:str; verification_note:str; counterevidence:str
+    confidence_rationale:str; traffic_count:int; report:str=""
+    @property
+    def report_stale(self)->bool:
+        return bool(self.report) and self.evidence_version != self.report_evidence_version
+
+@dataclass(frozen=True, slots=True)
+class FindingMeta:
+    id:int; status:str; asset_ids:tuple[int,...]; traffic_count:int
+
+@dataclass(frozen=True, slots=True)
+class FindingQuality:
+    meta:FindingMeta; poe_level:int; verification_status:str; verification_note:str
+    counterevidence:str; confidence_rationale:str; report:str
+    evidence_version:int; report_evidence_version:int
+    @property
+    def report_stale(self)->bool:
+        return bool(self.report) and self.evidence_version != self.report_evidence_version
+
+@dataclass(frozen=True, slots=True)
+class FindingBatchResult:
+    id:int; previous:str=""; found:bool=False; changed:bool=False
+
+_SELECT="""SELECT f.id,f.task_id,f.node_id,f.vulnclass,COALESCE(f.name,'') AS name,
+f.severity,f.summary,f.evidence,f.worker,f.asset_ids,COALESCE(f.status,'pending') AS status,
+COALESCE(f.report_state,'none') AS report_state,f.created_at,COALESCE(t.description,'') AS task_description,
+f.evidence_version,f.report_evidence_version,f.poe_level,
+COALESCE(f.verification_status,'unverified') AS verification_status,
+COALESCE(f.verification_note,'') AS verification_note,f.counterevidence,f.confidence_rationale,
+(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) AS traffic_count,
+COALESCE(f.report,'') AS report FROM findings f LEFT JOIN tasks t ON f.task_id=t.id"""
+
+class FindingStore:
+    """Task-aware finding repository. Triage side effects are deliberately not bypassed."""
+    def __init__(self,database:Any)->None: self.database=database
+
+    async def add_finding(self,task_id:int,node_id:int,vulnclass:str,name:str,severity:str,
+                          summary:str,evidence:str,worker:str,asset_ids:Iterable[int]|None=None)->int:
+        ids=_asset_ids(asset_ids)
+        async with self.database.acquire() as c:
+            value=await c.fetchval("""INSERT INTO findings(task_id,node_id,vulnclass,name,severity,
+            summary,evidence,worker,asset_ids) VALUES(NULLIF($1,0),NULLIF($2,0),$3,$4,$5,$6,$7,$8,$9::jsonb)
+            RETURNING id""",task_id,node_id,vulnclass,resolve_finding_name(name,summary,vulnclass),
+            normalize_severity(severity),summary,evidence,worker,json.dumps(ids))
+        return int(value)
+
+    async def get_finding(self,finding_id:int)->FindingRecord|None:
+        async with self.database.acquire() as c: row=await c.fetchrow(_SELECT+" WHERE f.id=$1",finding_id)
+        return _record(row) if row is not None else None
+
+    async def set_verification(self,finding_id:int,status:str,poe_level:int,note:str)->None:
+        if status not in VERIFICATION_STATUSES: raise ValueError(f"invalid verification status {status!r}")
+        if not 0<=poe_level<=4: raise ValueError(f"invalid POE level {poe_level} (want 0-4)")
+        async with self.database.acquire() as c:
+            result=await c.execute("UPDATE findings SET verification_status=$2,poe_level=$3,verification_note=$4 WHERE id=$1",finding_id,status,poe_level,note)
+        if _affected(result)==0: raise LookupError(f"finding {finding_id} does not exist")
+
+    async def set_report_state(self,finding_id:int,state:str)->FindingBatchResult:
+        return (await self.set_report_states([finding_id],state))[0]
+
+    async def set_report_states(self,finding_ids:Iterable[int],state:str)->tuple[FindingBatchResult,...]:
+        if state not in REPORT_STATES: raise ValueError(f"invalid report state {state!r}")
+        ids=tuple(_positive(x,"finding_id") for x in finding_ids); out=[]
+        async with self.database.transaction() as c:
+            for fid in ids:
+                row=await c.fetchrow("SELECT COALESCE(report_state,'none'),node_id FROM findings WHERE id=$1 FOR UPDATE",fid)
+                if row is None: out.append(FindingBatchResult(fid)); continue
+                old=str(row[0] or "none")
+                if old==state: out.append(FindingBatchResult(fid,old,True,False)); continue
+                await c.execute("UPDATE findings SET report_state=$2 WHERE id=$1",fid,state)
+                if row[1] is not None: await _mirror(c,int(row[1]),"report_state",state)
+                out.append(FindingBatchResult(fid,old,True,True))
+        return tuple(out)
+
+    async def patch_fields(self,finding_id:int,*,report_state:str|None=None,severity:str|None=None,
+                           name:str|None=None,vulnclass:str|None=None)->tuple[str,bool]:
+        fields=[]
+        if report_state is not None:
+            if report_state not in REPORT_STATES: raise ValueError(f"invalid report state {report_state!r}")
+            fields.append(("report_state",report_state))
+        if severity is not None: fields.append(("severity",normalize_severity(severity)))
+        if name is not None: fields.append(("name",name))
+        if vulnclass is not None: fields.append(("vulnclass",vulnclass))
+        if not fields:
+            async with self.database.acquire() as c:
+                return "",bool(await c.fetchval("SELECT EXISTS(SELECT 1 FROM findings WHERE id=$1)",finding_id))
+        async with self.database.transaction() as c:
+            row=await c.fetchrow("SELECT COALESCE(status,'pending'),node_id FROM findings WHERE id=$1 FOR UPDATE",finding_id)
+            if row is None:return "",False
+            for col,val in fields:
+                await c.execute(f"UPDATE findings SET {col}=$2 WHERE id=$1",finding_id,val)
+                if row[1] is not None: await _mirror(c,int(row[1]),col,val)
+            return str(row[0]),True
+
+    async def set_report_by_node_id(self,node_id:int,report:str)->int:
+        _positive(node_id,"node_id")
+        async with self.database.transaction() as c:
+            row=await c.fetchrow("SELECT id FROM findings WHERE node_id=$1 FOR UPDATE",node_id)
+            if row is None:return 0
+            await c.execute("UPDATE findings SET report=$2,report_evidence_version=evidence_version WHERE id=$1",int(row[0]),report)
+        return 1
+
+    async def finding_meta_by_node_id(self,task_id:int)->dict[int,FindingMeta]:
+        if task_id<=0:return {}
+        async with self.database.acquire() as c:
+            rows=await c.fetch("""SELECT node_id,id,COALESCE(status,'pending'),asset_ids,
+            (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id)
+            FROM findings WHERE task_id=$1 AND node_id IS NOT NULL""",task_id)
+        return {int(r[0]):FindingMeta(int(r[1]),str(r[2]),_decode_ids(r[3]),int(r[4])) for r in rows}
+
+    async def finding_quality_by_node_id(self,task_id:int)->dict[int,FindingQuality]:
+        if task_id<=0:return {}
+        async with self.database.acquire() as c:
+            rows=await c.fetch("""SELECT node_id,id,COALESCE(status,'pending'),asset_ids,
+            (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id),
+            COALESCE(poe_level,0),COALESCE(verification_status,'unverified'),
+            COALESCE(verification_note,''),COALESCE(counterevidence,''),COALESCE(confidence_rationale,''),
+            evidence_version,report_evidence_version,COALESCE(report,'')
+            FROM findings WHERE task_id=$1 AND node_id IS NOT NULL""",task_id)
+        out={}
+        for r in rows:
+            meta=FindingMeta(int(r[1]),str(r[2]),_decode_ids(r[3]),int(r[4]))
+            out[int(r[0])]=FindingQuality(meta,int(r[5]),str(r[6]),str(r[7]),str(r[8]),str(r[9]),str(r[12]),int(r[10]),int(r[11]))
+        return out
+
+async def _mirror(c:Any,node_id:int,key:str,value:str)->None:
+    await c.execute("UPDATE exploration_nodes SET payload=jsonb_set(payload,ARRAY[$2]::text[],to_jsonb($3::text),true) WHERE id=$1",node_id,key,value)
+
+def _positive(value:int,field:str)->int:
+    if isinstance(value,bool) or not isinstance(value,int) or value<=0: raise ValueError(f"{field} must be a positive integer")
+    return value
+
+def _asset_ids(values:Iterable[int]|None)->list[int]:
+    out=[]
+    for value in values or ():
+        if isinstance(value,bool) or not isinstance(value,int): raise TypeError("asset_ids must contain integers")
+        out.append(value)
+    return out
+
+def _decode_ids(raw:Any)->tuple[int,...]:
+    if isinstance(raw,(str,bytes,bytearray)):raw=json.loads(raw)
+    if raw is None:return ()
+    if not isinstance(raw,list) or any(isinstance(x,bool) or not isinstance(x,int) for x in raw):raise ValueError("finding asset_ids must be an integer array")
+    return tuple(raw)
+
+def _record(r:Any)->FindingRecord:
+    return FindingRecord(int(r["id"]),int(r["task_id"]) if r["task_id"] is not None else None,
+    int(r["node_id"]) if r["node_id"] is not None else None,str(r["vulnclass"] or ""),
+    resolve_finding_name(str(r["name"] or ""),str(r["summary"] or ""),str(r["vulnclass"] or "")),
+    str(r["severity"] or ""),str(r["summary"] or ""),str(r["evidence"] or ""),str(r["worker"] or ""),
+    _decode_ids(r["asset_ids"]),str(r["status"]),str(r["report_state"]),r["created_at"],
+    str(r["task_description"]),int(r["evidence_version"]),int(r["report_evidence_version"]),
+    int(r["poe_level"]),str(r["verification_status"]),str(r["verification_note"]),
+    str(r["counterevidence"] or ""),str(r["confidence_rationale"] or ""),int(r["traffic_count"]),str(r["report"]))
+
+def _affected(status:str)->int:
+    try:return int(status.rsplit(" ",1)[1])
+    except (AttributeError,ValueError,IndexError):return 0

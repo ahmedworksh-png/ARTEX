@@ -160,6 +160,11 @@ class Database:
 
         return TaskEgressStore(self)
 
+    def finding_store(self) -> Any:
+        """Return the PostgreSQL repository for standalone findings."""
+        from artex.persistence.findings import FindingStore
+        return FindingStore(self)
+
     def activity_outbox_store(self, exploration_id: int) -> Any:
         """Return the durable worker-activity replay queue for an exploration."""
         from artex.persistence.activity_outbox import ActivityOutboxStore
