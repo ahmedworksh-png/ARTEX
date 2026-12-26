@@ -125,7 +125,7 @@ and parity tests, not merely copied as filenames.
 
 ## Latest validation
 
-GitHub Actions run `51945637595` (commit `75d9ada5`) passed 398 tests, Python bytecode compilation, PostgreSQL 16 integration and wheel packaging with all 49 SQL migrations and embedded knowledge assets. Run `51945585779` (commit `7fafbc83`) also passed 398 tests and wheel packaging. A newer verifier parity test batch is running and has not yet been included in the successful count. These are Python migration tests, not the upstream ARTEX suite and not full parity. Ruff and mypy are configured but have not been run.
+GitHub Actions run `51945672500` (commit `521d15a9`) passed 404 tests, Python bytecode compilation, PostgreSQL 16 integration and wheel packaging with all 49 SQL migrations and embedded knowledge assets. Run `51945637595` (commit `75d9ada5`) passed 398 tests. These are Python migration tests, not the upstream ARTEX suite and not full parity. Ruff and mypy are configured but have not been run.
 
 ## Required migration gates
 
