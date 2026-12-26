@@ -4,8 +4,13 @@ from __future__ import annotations
 from typing import Any
 
 from artex.agents.goal_proof import GoalProofService
-from artex.authorization.permission import PermissionCheck
-from artex.tools.contracts import BuiltTool, ToolContext, ToolResult, ToolSpec
+from artex.tools.contracts import (
+    BuiltTool,
+    PermissionCheck,
+    ToolContext,
+    ToolResult,
+    ToolSpec,
+)
 
 
 PROVE_GOAL_DESCRIPTION = (
