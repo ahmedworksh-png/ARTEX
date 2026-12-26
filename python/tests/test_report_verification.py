@@ -591,6 +591,8 @@ async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(
         RecordFindingInput,
         TrafficEvidenceSnapshot,
     )
+    from artex.agents.clean_room import CleanRoomRun, CleanRoomSessionRegistry
+    from artex.tools.contracts import ToolContext, ToolRegistry
 
     dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
     if not dsn:
@@ -698,6 +700,56 @@ async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(
         retest_id = result.reserved_retest_id
         conversation_id = result.reserved_conversation_id
 
+        retest_store = database.finding_retest_store()
+        traffic_store = database.finding_traffic_store()
+        bound_traffic = await traffic_store.get(finding_id)
+        clean_room = CleanRoomRun.from_bindings(
+            bound_traffic.bindings,
+            vuln_class="idor",
+            summary="The API returned another account's invoice.",
+        )
+        session_registry = CleanRoomSessionRegistry()
+        session_registry.register(conversation_id, clean_room)
+        bound_tools = session_registry.bind_retest_tools(
+            conversation_id,
+            ToolRegistry(),
+            retest_store,
+            blob_store,
+            browser_mcp_name="playwright",
+            traffic_store=traffic_store,
+        )
+        context_tool = bound_tools.get("get_finding_retest_context")
+        result_tool = bound_tools.get("record_finding_retest_result")
+        assert context_tool is not None and result_tool is not None
+        assert "conversation_id" not in context_tool.input_schema().get("properties", {})
+        assert "finding_id" not in result_tool.input_schema().get("properties", {})
+        context_result = await context_tool.call({}, ToolContext())
+        assert context_result.is_error is False
+        clean_context = json.loads(context_result.flatten())
+        assert clean_context["clean_room"] is True
+        assert len(clean_context["exchanges"]) == 1
+        assert "response_contains" in clean_context["expected"]
+
+        assert await retest_store.start(retest_id) is True
+        saved = await result_tool.call(
+            {
+                "verdict": "inconclusive",
+                "summary": "The request could not be conclusively reproduced.",
+                "evidence": "The exchange was reviewed, but an equivalent control could not be completed.",
+            },
+            ToolContext(),
+        )
+        assert saved.is_error is False
+        await retest_store.finish(retest_id, "completed")
+        judgement = await session_registry.finish(
+            conversation_id,
+            retest_store,
+            traffic_enabled=False,
+            replay_probe=None,
+        )
+        assert judgement is not None and not judgement.confirmed
+        assert session_registry.get(conversation_id) is None
+
         async with database.acquire() as connection:
             finding = await connection.fetchrow(
                 """
@@ -733,12 +785,11 @@ async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(
         assert "separate session" in finding["verification_note"]
         assert retest["finding_id"] == finding_id
         assert retest["conversation_id"] == conversation_id
-        assert retest["status"] == "pending"
-        assert report_snapshot["clean_room"] == {
-            "evidence_version": evidence_version,
-            "poe_level": 3,
-            "quotes": ["owner_id: 99"],
-        }
+        assert retest["status"] == "completed"
+        assert report_snapshot["clean_room"]["evidence_version"] == evidence_version
+        assert report_snapshot["clean_room"]["poe_level"] == 3
+        assert report_snapshot["clean_room"]["quotes"] == ["owner_id: 99"]
+        assert report_snapshot["clean_room"]["outcome"].startswith("inconclusive:")
         assert activity["worker"] == "retester"
         assert "clean-room" in activity["detail"].lower()
     finally:
