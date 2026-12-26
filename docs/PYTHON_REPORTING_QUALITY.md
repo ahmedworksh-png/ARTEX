@@ -20,12 +20,12 @@ helpers:
   public advisory references before rejecting.
 - Chooses an evidence fence longer than all backtick runs in the evidence body.
 
-This is not yet the full Go report package. It intentionally does not claim to
-port the task Markdown renderer, coverage
-residual renderer, findings Markdown bulk export,
-safe ZIP naming, traffic evidence attachments, or archived aggregates. Those
-features need their own parity tests, especially where Markdown input is
-untrusted.
+This is not yet the full Go report package. The task-level Markdown
+renderer, coverage gaps and untested-surface residuals, single/combined finding
+Markdown exports, traffic attachment references, and ZIP evidence writer now
+have Python implementations with tests. Remaining work includes exact
+cross-language output parity, archived aggregates, upstream API wiring, and
+the capture-time/binding mutation lifecycle that supplies traffic evidence.
 
 
 ## Finding exports
@@ -54,3 +54,25 @@ rewriting source offsets. It shifts ATX headings and converts Setext headings
 into ATX form, while preserving nested quote/list prefixes, trailing ATX text,
 line-ending style, relative heading depth and the H6 cap. Code blocks, indented
 code, HTML blocks and literal hash text are left unchanged.
+
+
+## Task reports and coverage residuals
+
+`reporting.task.task_report_markdown` renders task goal, timestamp, asset counts,
+triage-aware finding summary, severity counts, verification status, detailed
+finding quality and stale-report warnings. It then appends coverage ledger gaps
+and the residual frontier for cells that were blocked or left untested. Gaps
+and cells are bounded in the report; truncation is explicit rather than being
+presented as complete coverage.
+
+## Finding Markdown and evidence ZIP
+
+`reporting.finding_markdown` renders one finding or a stable severity-ordered
+collection. Bound traffic metadata is linked without copying Authorization or
+Cookie header values into Markdown prose. `reporting.archive` builds per-finding
+Markdown and raw/rendered request/response evidence files. ZIP members are CRC
+checked before the archive is returned; file output uses exclusive creation and
+owner-only permissions.
+
+The evidence reader and writer behavior is documented in
+[Python evidence storage and verification](PYTHON_EVIDENCE.md).
