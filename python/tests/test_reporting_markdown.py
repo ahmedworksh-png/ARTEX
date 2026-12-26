@@ -13,7 +13,7 @@ _FENCE = chr(96) * 3
         ("# Summary\n\n## Detail\n", "#### Summary\n\n##### Detail\n"),
         ("## Detail\n", "#### Detail\n"),
         ("###### Existing\n", "###### Existing\n"),
-        ("## H2\n\n###### H6", "###### H2\n\n###### H6"),
+        ("## H2\n\n###### H6", "#### H2\n\n###### H6"),
         ("Text with # hashes\n\n## Heading\n", "Text with # hashes\n\n#### Heading\n"),
         (_FENCE + "md\n# Code\n" + _FENCE + "\n\n# Report\n",
          _FENCE + "md\n# Code\n" + _FENCE + "\n\n#### Report\n"),
@@ -76,7 +76,11 @@ def test_source_list_fence_and_container_boundaries():
         ),
         (
             "## Overview\n\n- " + _FENCE + "sh\n  echo ok\n\n## Fix",
-            "#### Overview\n\n- " + _FENCE + "sh\n  echo ok\n\n## Fix",
+            "#### Overview\n\n- " + _FENCE + "sh\n  echo ok\n\n#### Fix",
+        ),
+        (
+            "## Overview\n\n-     " + _FENCE + "sh\n\n  ## Fix",
+            "#### Overview\n\n-     " + _FENCE + "sh\n\n  #### Fix",
         ),
     )
     for body, expected in cases:
