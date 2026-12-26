@@ -13,6 +13,7 @@ from artex.reporting.quality import (
     Quality,
     detailed_report_shaped,
     finding_heading,
+    heading_name,
     quality_from_rows,
     report_body,
     stale_report_notice,
@@ -188,6 +189,27 @@ def _nz(value: str, fallback: str) -> str:
     return fallback if not value.strip() else value
 
 
+def _escape_heading_markers(value: str) -> str:
+    lines = value.split("\n")
+    for index, line in enumerate(lines):
+        trimmed = line.lstrip(" ")
+        if not trimmed:
+            continue
+        marker = trimmed[0]
+        if marker in {"#", ">"}:
+            escaped = trimmed.replace(marker, "\\" + marker)
+            lines[index] = line[: len(line) - len(trimmed)] + escaped
+    return "\n".join(lines)
+
+
+def _write_finding_summary(name: str, summary: str, out: list[str]) -> None:
+    if summary == heading_name(name):
+        return
+    if summary == name:
+        summary = _escape_heading_markers(summary)
+    out.append((summary if summary.strip() else "_No summary provided._") + "\n\n")
+
+
 def _write_severity_summary(counts: Mapping[str, int], out: list[str]) -> None:
     out.extend(("| Severity | Count |\n| --- | ---: |\n",))
     for label in ("Critical", "High", "Medium", "Low"):
@@ -332,15 +354,7 @@ def task_report_markdown(report: TaskReportInput) -> str:
             out.append(
                 f"### {index + 1}. {finding_heading(severity, name)}\n\n"
             )
-            if finding.summary != name:
-                # This mirrors the Go renderer, which does not let duplicate
-                # summaries disappear when a heading name has been sanitized.
-                from artex.reporting.quality import heading_name
-                if finding.summary == name and finding.summary == heading_name(name):
-                    pass
-                else:
-                    out.append(finding.summary if finding.summary.strip() else "_No summary provided._")
-                    out.append("\n\n")
+            _write_finding_summary(name, finding.summary, out)
             out.append(f"- **Status**: {_nz(finding.status, 'Not recorded')}\n\n")
             out.append(write_assessment(finding.quality, finding.poc, level="####", show_count=True))
             out.append(stale_report_notice(finding.quality.report_stale))
