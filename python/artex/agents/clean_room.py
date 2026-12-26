@@ -245,7 +245,9 @@ class CleanRoomRun:
                 tool_input = {}
         raw = str(tool_input.get("url", "") if isinstance(tool_input, dict) else "").strip()
         if raw:
-            parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+            parsed = urlsplit(raw)
+            if not parsed.scheme:
+                parsed = urlsplit("https://" + raw)
             if parsed.scheme.lower() not in {"http", "https"}:
                 raise ValueError("a clean-room session opens http and https pages only")
         with self._lock:
