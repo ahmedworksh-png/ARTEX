@@ -370,7 +370,16 @@ async def test_finish_rejects_invalid_terminal_state_and_recover_stops_active_re
     database = RetestDatabase()
     count = await FindingRetestStore(database).recover_interrupted()
     assert count == 1
-    assert "SET status='stopped'" in database.connection.calls[-1][1]
+    assert any(
+        kind == "execute" and "SET status='stopped'" in query
+        for kind, query, _ in database.connection.calls
+    )
+    assert any(
+        kind == "fetch"
+        and "snapshot=jsonb_set" in query
+        and "server restarted during the run" in args[0]
+        for kind, query, args in database.connection.calls
+    )
 
 
 @pytest.mark.asyncio
