@@ -1,16 +1,34 @@
 # ARTEX Python migration workspace
 
-This directory is the native Python implementation workspace. It is introduced
-alongside the original Go implementation; the Go application remains untouched
-while contracts are audited and parity is established.
+This is the native Python implementation workspace for the Go-to-Python migration.
+The original Go application remains intact as a behavioral reference until each
+component reaches its parity gate.
 
-## Current status
+## Implemented foundations
 
-The first foundation slice contains typed domain records, conservative target-scope
-authorization, and a concurrency-safe execution-budget ledger. These modules are
-not a replacement for ARTEX's Go planner, worker, database, proxy, sandbox, or API.
-The migration ledger in docs/PYTHON_MIGRATION_LEDGER.md is authoritative for what
-has and has not been ported.
+- Typed immutable domain records.
+- A conservative, default-deny scope policy primitive.
+- Concurrent execution-budget ledger.
+- Provider-neutral LLM messages, content blocks, usage and normalized stream events.
+- Initial async Anthropic Messages and OpenAI Chat Completions adapters.
+- Ordered tool registry, fail-closed tool defaults and JSON input-schema validation.
+- Four-stage permission evaluator with explicit deny priority.
+- Async streaming/tool-use harness with bounded concurrency and time limits.
+- Nonce-framed untrusted tool outputs and prompt-side trust instructions.
+- Append-only JSONL transcripts, UUID parent chains, sidechains and session resume.
+- Transcript-backed PersistentAgentSession wrapper with assistant-turn token accounting.
+- Contract and integration tests for these foundations.
+
+## Not yet a complete ARTEX port
+
+The ARTEX-specific Planner, Worker, Goals and MainAgent, PostgreSQL graph stores,
+HTTP API/SSE, traffic recording proxy, sandbox, DNS pinning, redirect enforcement,
+egress controls, evidence/archive chain, notification integrations, full Norma
+runtime features, and end-to-end compatibility tests remain incomplete.
+
+Do not deploy this workspace as a replacement for ARTEX. The Go implementation is
+still required. The migration ledger in docs/PYTHON_MIGRATION_LEDGER.md is the
+authoritative status and must remain accurate.
 
 ## Development
 

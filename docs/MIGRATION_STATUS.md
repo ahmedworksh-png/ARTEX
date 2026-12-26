@@ -10,15 +10,17 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 ## Work committed
 
 1. `cf6a0fe5` — initial Python workspace, typed domain records, a conservative local scope policy, execution budget ledger, tests, and migration documentation.
-2. `fafacc2c` — initial Norma contract ports: provider-neutral LLM message/stream types, permission modes and evaluator, tool contracts and registry, JSON input validation, and agent event records.\n3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
+2. `fafacc2c` — initial Norma contract ports: provider-neutral LLM message/stream types, permission modes and evaluator, tool contracts and registry, JSON input validation, and agent event records.
+3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
 4. `31a90a50` — initial async Norma harness and stream accumulator.
-5. `TBD` — native Anthropic Messages and OpenAI Chat Completions adapters, plus provider and untrusted-boundary tests.
+5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
+6. `TBD` — transcript-backed resumable session wrapper with tool-result ordering normalization.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- 24 tests passed against the committed branch state.
+- 59 tests passed locally after transcript-backed session resume and message-order checks.
 - Python bytecode compilation passed.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
@@ -26,7 +28,7 @@ The migration workspace was tested with Python 3.13.5:
 
 This is a migration foundation, not an operational ARTEX replacement. The following remain unported:
 
-- Complete Norma runtime: Anthropic/OpenAI provider adapters, Responses API, context compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator. The basic streaming/tool/permission harness and transcript persistence now have initial Python ports.
+- Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
 - PostgreSQL schema/store parity and migrations.
 - HTTP API, authentication, SSE and frontend contract compatibility.
