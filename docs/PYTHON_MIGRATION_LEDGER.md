@@ -101,7 +101,7 @@ and parity tests, not merely copied as filenames.
 | Async agent harness | Initial provider-driven loop, tool execution, permission gate, concurrency-safe batching, time/output limits and nonce-framed untrusted outputs with prompt-side trust instructions; hooks/compaction remain unported. Persistent wrapper reorders adjacent tool-result/extra-message runs before sending them to providers. | python/artex/agents/harness.py, python/artex/agents/persistent.py, tests |
 | Anthropic Messages provider | Initial async adapter: request serialization, SSE normalization, complete responses, usage/cache accounting, retry handling | python/artex/llm/providers.py, tests |
 | OpenAI Chat Completions provider | Initial async adapter: request serialization, SSE normalization, complete responses, tool-call pairing, Gemini thought signatures and usage | python/artex/llm/providers.py, tests |
-| Norma Python replacement | Partial: provider-neutral messages/stream events, tool registry/schema gate, four-stage permission pipeline, transcript persistence, stream accumulator, initial async loop, Anthropic Messages and OpenAI Chat Completions adapters. Still missing compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks, coordinator, OpenAI Responses and Bedrock-specific support. | python/artex/llm, tools, authorization, agents, transcripts; 59 local tests |
+| Norma Python replacement | Partial: provider-neutral messages/stream events, tool registry/schema gate, four-stage permission pipeline, transcript persistence, stream accumulator, initial async loop, Anthropic Messages and OpenAI Chat Completions adapters. Still missing compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks, coordinator, OpenAI Responses and Bedrock-specific support. | python/artex/llm, tools, authorization, agents, transcripts; 55 local tests |
 | ARTEX Planner / Worker / Goals / MainAgent | Not started | Go source audited; no ARTEX-specific planner/worker parity yet |
 | PostgreSQL stores and migrations | Not started | Schema and Go stores not yet translated |
 | HTTP API / SSE | Not started | Server package inventory complete, routes not mapped |
@@ -113,7 +113,7 @@ and parity tests, not merely copied as filenames.
 
 ## Latest validation
 
-The local Python workspace currently passes 59 tests and bytecode compilation on Python 3.13.5 with httpx 0.28.1. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy are configured as development dependencies but were not installed or run in this environment.
+The local Python workspace currently passes 55 tests and bytecode compilation on Python 3.13.5 with httpx 0.28.1. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy are configured as development dependencies but were not installed or run in this environment.
 
 ## Required migration gates
 

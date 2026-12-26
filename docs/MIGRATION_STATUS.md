@@ -14,13 +14,13 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
-6. `TBD` — transcript-backed resumable session wrapper with tool-result ordering normalization.
+6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- 59 tests passed locally after transcript-backed session resume and message-order checks.
+- 55 tests passed locally after transcript-backed session resume and message-order checks.
 - Python bytecode compilation passed.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
