@@ -323,9 +323,10 @@ async def test_settle_clean_room_requires_finished_run_and_note_restart_is_durab
     notes = await FindingRetestStore(database).note_interrupted_clean_rooms()
     assert notes == 0
     assert any(
-        "Server restarted" in args[0]
+        kind == "fetch"
+        and "snapshot=jsonb_set" in query
+        and "server restarted during the run" in args[0]
         for kind, query, args in c.calls
-        if kind == "execute" and "snapshot=jsonb_set" in query
     )
 
 
