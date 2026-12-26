@@ -327,6 +327,8 @@ class GoalProofService:
         for label, value in (("goal_id", goal_id), ("evidence_id", evidence_id)):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{label} must be a positive integer")
+        if not isinstance(reason, str):
+            raise TypeError("reason must be a string")
 
         try:
             goal = await self.exploration.get_node(goal_id)
