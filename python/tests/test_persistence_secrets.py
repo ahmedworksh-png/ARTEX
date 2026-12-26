@@ -165,3 +165,16 @@ async def test_check_secret_key_checks_each_ciphertext_not_only_a_sample():
 
     with pytest.raises(SecretError, match="authentication failed"):
         await _check_secret_key(connection, first)
+
+
+def test_tool_exec_secret_backfill_uses_tools_key_primary_key():
+    from artex.persistence.secrets import SECRET_COLUMNS, _encrypted_value_query
+
+    spec = next(
+        item for item in SECRET_COLUMNS
+        if item.column.table == "tools" and item.column.column == "exec"
+    )
+    assert spec.id_column == "key"
+    query = _encrypted_value_query(spec)
+    assert "SELECT exec->>'__artex_enc' FROM tools" in query
+    assert "AND system=false" in query
