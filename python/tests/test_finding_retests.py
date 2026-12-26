@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from artex.persistence.finding_retests import (
+    ActiveFindingRetest,
     FindingRetestStore,
     RetestNegativeControlRequired,
     RetestNotRunning,
@@ -385,9 +386,7 @@ async def test_retest_history_active_list_and_pending_failure_are_available():
 
     active = await store.list_active()
     assert active == (
-        __import__("artex.persistence.finding_retests", fromlist=["ActiveFindingRetest"]).ActiveFindingRetest(
-            91, 7, 51, "running"
-        ),
+        ActiveFindingRetest(91, 7, 51, "running"),
     )
 
     count = await store.fail_pending_for_conversation(51, "conversation runner failed")
