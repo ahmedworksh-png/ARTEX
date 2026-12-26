@@ -81,6 +81,8 @@ from artex.persistence.counterevidence import (
     append_finding_counterevidence_for_task,
 )
 from artex.persistence.report_verification import (
+    clean_room_next,
+    clean_room_retest_enabled,
     FindingReportVerificationResult,
     ReportEvidenceChanged,
     update_finding_report_with_verification,
@@ -226,6 +228,8 @@ __all__ = [
     "verify_finding_proof_for_node",
     "FindingTaskOwnershipError",
     "append_finding_counterevidence_for_task",
+    "clean_room_next",
+    "clean_room_retest_enabled",
     "FindingReportVerificationResult",
     "ReportEvidenceChanged",
     "update_finding_report_with_verification",
