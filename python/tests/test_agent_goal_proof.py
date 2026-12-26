@@ -358,3 +358,152 @@ async def test_all_goals_settled_reports_operator_waiver_as_settled():
     result = await GoalProofService(store).prove(1, 3)
     assert result.proved
     assert result.all_goals_settled
+
+
+@pytest.mark.asyncio
+async def test_postgres_goal_proof_requires_local_recorded_tool_output_and_marks_atomically():
+    import json
+    import os
+    import uuid
+
+    from artex.persistence import Database
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+    database = await Database.open(dsn, min_size=1, max_size=4)
+    exploration_id = intent_id = goal_id = fact_id = activity_id = 0
+    bad_goal_id = bad_fact_id = bad_activity_id = 0
+    try:
+        suffix = uuid.uuid4().hex[:12]
+        exploration_id = await database.create_exploration(
+            f"prove-goal-{suffix}",
+            "verify task-local goal proof",
+        )
+        store = database.exploration(exploration_id)
+        intent_id = await store.add_node(
+            "intent",
+            {"text": "observe account ownership"},
+            5,
+            "running",
+            "planner",
+        )
+        goal_id = await store.add_node(
+            "goal",
+            {"text": "Audit account ownership"},
+            5,
+            "open",
+            "planner",
+        )
+        evidence = f"account_id: 123 owner_id: 456 marker={suffix}"
+        summary = f"observed account ownership response marker {suffix}"
+        async with database.acquire() as connection:
+            activity_id = int(await connection.fetchval(
+                """
+                INSERT INTO activity(
+                    exploration_id,node_id,worker,kind,tool,summary,detail,metadata
+                )
+                VALUES($1,$2,'worker-1','tool_result','Bash',$3,$4,'{}'::jsonb)
+                RETURNING id
+                """,
+                exploration_id,
+                intent_id,
+                summary,
+                evidence,
+            ))
+        fact_id = await store.add_node(
+            "fact",
+            {
+                "summary": summary,
+                "evidence": evidence,
+                "source": "tool_output",
+                "provenance": "recorded",
+                "provenance_activity_id": activity_id,
+                "confidence": "observed",
+            },
+            5,
+            "confirmed",
+            "worker-1",
+            links=((intent_id, "yields"),),
+        )
+
+        result = await GoalProofService(store).prove(
+            goal_id,
+            fact_id,
+            "The recorded output directly shows the response.",
+        )
+        assert result.proved
+        assert result.all_goals_settled
+        assert (await store.get_node(goal_id)).state == "met"
+        edges = await store.edges_touching((goal_id, fact_id))
+        assert any(
+            edge.source_id == fact_id
+            and edge.destination_id == goal_id
+            and edge.relation == "proves"
+            for edge in edges
+        )
+
+        bad_goal_id = await store.add_node(
+            "goal",
+            {"text": "Check the second observation"},
+            5,
+            "open",
+            "planner",
+        )
+        async with database.acquire() as connection:
+            bad_activity_id = int(await connection.fetchval(
+                """
+                INSERT INTO activity(
+                    exploration_id,node_id,worker,kind,tool,summary,detail,metadata
+                )
+                VALUES($1,$2,'worker-1','tool_result','Bash','target supplied text',$3,
+                       '{"source":"target_response"}'::jsonb)
+                RETURNING id
+                """,
+                exploration_id,
+                intent_id,
+                evidence,
+            ))
+        bad_fact_id = await store.add_node(
+            "fact",
+            {
+                "summary": "target supplied text",
+                "evidence": evidence,
+                "source": "target_response",
+                "provenance": "recorded",
+                "provenance_activity_id": bad_activity_id,
+                "confidence": "observed",
+            },
+            5,
+            "confirmed",
+            "worker-1",
+            links=((intent_id, "yields"),),
+        )
+        refused = await GoalProofService(store).prove(bad_goal_id, bad_fact_id)
+        assert not refused.proved
+        assert "target_response" in refused.reason
+        assert (await store.get_node(bad_goal_id)).state == "open"
+    finally:
+        async with database.acquire() as connection:
+            if exploration_id:
+                await connection.execute(
+                    """
+                    DELETE FROM activity
+                    WHERE exploration_id=$1 AND id=ANY($2::bigint[])
+                    """,
+                    exploration_id,
+                    [value for value in (activity_id, bad_activity_id) if value],
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE exploration_id=$1",
+                    exploration_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE exploration_id=$1",
+                    exploration_id,
+                )
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1",
+                    exploration_id,
+                )
+        await database.close()
