@@ -320,7 +320,7 @@ async def test_company_lookup_rejects_unknown_company_and_unknown_task():
     database = TaskScopeDatabase()
     with pytest.raises(TaskScopeError, match="company does not exist"):
         await TaskScopeStore(database).add_agent_scope(7, "company", "Unknown Corp", "reason")
-    database.connection.fetchrow = async def_missing_task
+    database.connection.fetchrow = async_def_missing_task
     with pytest.raises(LookupError, match="does not exist"):
         await TaskScopeStore(database).add_agent_scope(999, "subdomain", "api.example.test", "reason")
 
