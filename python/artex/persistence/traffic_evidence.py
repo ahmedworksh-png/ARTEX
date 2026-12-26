@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, is_dataclass, replace
 import asyncio
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 import inspect
@@ -206,6 +206,13 @@ async def _revalidate_goals(
 
     checker = database.decoy_traffic_checker() if hasattr(database, "decoy_traffic_checker") else None
     await reopen_goals_proved_by_node_tx(connection, node_id, checker)
+
+
+def _affected_rows(status: str) -> int:
+    try:
+        return int(status.rsplit(" ", 1)[-1])
+    except (AttributeError, ValueError, IndexError):
+        return 0
 
 
 class FindingTrafficStore:
@@ -476,6 +483,80 @@ class FindingTrafficStore:
                 self.database,
                 goal_revalidator,
             )
+
+    async def collect_evidence(
+        self,
+        blob_store: EvidenceBlobStore,
+        *,
+        now: datetime | None = None,
+        grace: timedelta = timedelta(hours=24),
+    ) -> dict[str, int]:
+        """Mark and reap unreferenced snapshots/blobs under the global evidence lock.
+
+        Snapshot rows are first marked. Only rows older than the grace window
+        and still lacking bindings are deleted. The referenced blob hash set is
+        then read from the remaining snapshots, and old unreferenced body files
+        are removed before the same transaction releases its advisory lock.
+        """
+        if grace.total_seconds() <= 0:
+            raise ValueError("evidence GC grace period must be positive")
+        instant = now or datetime.now(timezone.utc)
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        instant = instant.astimezone(timezone.utc)
+        cutoff = instant - grace
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            marked_status = await connection.execute(
+                """
+                UPDATE traffic_evidence_snapshots AS s
+                SET unreferenced_at=$1
+                WHERE unreferenced_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM finding_traffic_bindings AS b
+                      WHERE b.snapshot_id=s.id
+                  )
+                """,
+                instant,
+            )
+            deleted_status = await connection.execute(
+                """
+                DELETE FROM traffic_evidence_snapshots AS s
+                WHERE unreferenced_at < $1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM finding_traffic_bindings AS b
+                      WHERE b.snapshot_id=s.id
+                  )
+                """,
+                cutoff,
+            )
+            rows = await connection.fetch(
+                """
+                SELECT req_hash AS hash FROM traffic_evidence_snapshots
+                UNION
+                SELECT resp_hash AS hash FROM traffic_evidence_snapshots
+                """
+            )
+            referenced = {
+                str(_mapping_value(row, "hash", "") or "")
+                for row in rows
+                if str(_mapping_value(row, "hash", "") or "")
+            }
+            removed = await asyncio.to_thread(
+                blob_store.collect_unreferenced,
+                referenced,
+                older_than=cutoff.timestamp(),
+            )
+
+        return {
+            "snapshots_marked": _affected_rows(marked_status),
+            "snapshots_deleted": _affected_rows(deleted_status),
+            "body_files_deleted": len(removed),
+        }
 
     async def get(self, finding_id: int) -> FindingTraffic:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
