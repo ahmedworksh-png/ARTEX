@@ -11,7 +11,14 @@ from artex.persistence.exploration import (
     Node,
     TaskLaunchOptions,
 )
-from artex.persistence.exploration_extended import Edge, ExplorationStore
+from artex.persistence.exploration_extended import (
+    Edge,
+    ExplorationStore,
+    IntentClaimLost,
+    IntentStateConflict,
+    INTENT_CLAIM_HEARTBEAT_SECONDS,
+    INTENT_CLAIM_TTL_SECONDS,
+)
 from artex.persistence.migrations import (
     Migration,
     MigrationError,
@@ -25,6 +32,10 @@ __all__ = [
     "Database",
     "DatabaseOpenError",
     "Edge",
+    "IntentClaimLost",
+    "IntentStateConflict",
+    "INTENT_CLAIM_HEARTBEAT_SECONDS",
+    "INTENT_CLAIM_TTL_SECONDS",
     "ExplorationStore",
     "MAX_OPEN_CONNECTIONS",
     "Migration",

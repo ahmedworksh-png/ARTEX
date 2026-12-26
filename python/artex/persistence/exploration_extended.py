@@ -5,6 +5,27 @@ from __future__ import annotations
 import json
 from typing import Any
 
+
+from secrets import token_hex
+
+INTENT_CLAIM_TTL_SECONDS = 90
+INTENT_CLAIM_HEARTBEAT_SECONDS = 15
+
+
+class IntentClaimLost(RuntimeError):
+    """The lease token is no longer current; this worker must stop."""
+
+
+class IntentStateConflict(RuntimeError):
+    """The token is current, but the intent has moved out of running state."""
+
+
+_INTENT_READY_SQL = """(
+    NOT (payload ? 'not_before') OR
+    (jsonb_typeof(payload->'not_before_unix') = 'number'
+     AND payload->'not_before_unix' <= to_jsonb(extract(epoch FROM now())))
+)"""
+
 from artex.persistence.exploration import (
     ExplorationStore as _ExplorationStore,
     Node,
@@ -273,4 +294,170 @@ class ExplorationStore(_ExplorationStore):
                 self.exploration_id, intent_id,
             )
         return tuple(int(row[0]) for row in rows)
+
+    async def reset_running_intents(self) -> int:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """WITH reclaimed AS (
+                     UPDATE exploration_nodes
+                     SET state='open', completed_at=NULL, blocked_reason=NULL,
+                         unclaim_token=NULL
+                     WHERE exploration_id=$1 AND kind='intent' AND state='running'
+                       AND (last_heartbeat_at IS NULL OR
+                            last_heartbeat_at < now() - $2 * INTERVAL '1 second')
+                     RETURNING id
+                   ), released AS (
+                     UPDATE coverage_frontier
+                     SET state='untested', updated_at=now()
+                     WHERE task_id=(SELECT id FROM tasks WHERE exploration_id=$1)
+                       AND state='running'
+                       AND intent_id IN (SELECT id FROM reclaimed)
+                   )
+                   SELECT count(*) FROM reclaimed""",
+                self.exploration_id, INTENT_CLAIM_TTL_SECONDS,
+            )
+        return int(value or 0)
+
+    async def reopen_intent(self, intent_id: int) -> bool:
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """UPDATE exploration_nodes
+                   SET state='open', completed_at=NULL, blocked_reason=NULL
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'
+                     AND state IN ('blocked','exhausted','stopped')""",
+                intent_id, self.exploration_id,
+            )
+        return _affected_rows(status) > 0
+
+    async def reopen_blocked_intents(self) -> int:
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """UPDATE exploration_nodes
+                   SET state='open', completed_at=NULL, blocked_reason=NULL
+                   WHERE exploration_id=$1 AND kind='intent' AND state='blocked'""",
+                self.exploration_id,
+            )
+        return _affected_rows(status)
+
+    async def set_intent_state(self, intent_id: int, state: str) -> None:
+        terminal = state in {"done", "blocked", "exhausted", "stopped"}
+        async with self.database.acquire() as connection:
+            await connection.execute(
+                """UPDATE exploration_nodes
+                   SET state=$1, blocked_reason=NULL,
+                       content_version=content_version+1,
+                       completed_at=CASE WHEN $4 THEN now() ELSE NULL END
+                   WHERE id=$2 AND exploration_id=$3 AND kind='intent'""",
+                state, intent_id, self.exploration_id, terminal,
+            )
+
+    async def compare_and_set_intent_state(
+        self, intent_id: int, expected: str, state: str
+    ) -> bool:
+        terminal = state in {"done", "blocked", "exhausted", "stopped"}
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """UPDATE exploration_nodes
+                   SET state=$1, blocked_reason=NULL,
+                       content_version=content_version+1,
+                       completed_at=CASE WHEN $5 THEN now() ELSE NULL END
+                   WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state=$4""",
+                state, intent_id, self.exploration_id, expected, terminal,
+            )
+        return _affected_rows(status) == 1
+
+    async def claim_intent(self, intent_id: int, owner: str) -> bool:
+        return await self.claim_intent_token(intent_id, owner) is not None
+
+    async def claim_intent_token(self, intent_id: int, owner: str) -> str | None:
+        token = token_hex(16)
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                f"""UPDATE exploration_nodes
+                    SET state='running', owner=$1, unclaim_token=$4, last_heartbeat_at=now()
+                    WHERE id=$2 AND exploration_id=$3 AND kind='intent'
+                      AND state='open' AND {_INTENT_READY_SQL}
+                    RETURNING unclaim_token""",
+                owner, intent_id, self.exploration_id, token,
+            )
+        return str(value) if value else None
+
+    async def claim_paused_intent_token(self, intent_id: int) -> str | None:
+        token = token_hex(16)
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """UPDATE exploration_nodes
+                   SET state='running', blocked_reason=NULL,
+                       content_version=content_version+1, completed_at=NULL,
+                       unclaim_token=$3, last_heartbeat_at=now()
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent' AND state='paused'
+                   RETURNING unclaim_token""",
+                intent_id, self.exploration_id, token,
+            )
+        return str(value) if value else None
+
+    async def heartbeat_intent_claim(self, intent_id: int, token: str) -> None:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """UPDATE exploration_nodes SET last_heartbeat_at=now()
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'
+                     AND state='running' AND unclaim_token=$3
+                   RETURNING id""",
+                intent_id, self.exploration_id, token,
+            )
+        if value is None:
+            raise IntentClaimLost(f"heartbeat for intent {intent_id} rejected")
+
+    async def settle_intent_claim(self, intent_id: int, token: str, state: str) -> None:
+        terminal = state in {"done", "blocked", "exhausted", "stopped"}
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """UPDATE exploration_nodes
+                   SET state=$1, blocked_reason=NULL,
+                       content_version=content_version+1,
+                       completed_at=CASE WHEN $5 THEN now() ELSE NULL END,
+                       unclaim_token=NULL
+                   WHERE id=$2 AND exploration_id=$3 AND kind='intent'
+                     AND state='running' AND unclaim_token=$4
+                   RETURNING id""",
+                state, intent_id, self.exploration_id, token, terminal,
+            )
+            if value is not None:
+                return
+            current = await connection.fetchval(
+                """SELECT unclaim_token FROM exploration_nodes
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'""",
+                intent_id, self.exploration_id,
+            )
+        if current == token:
+            raise IntentStateConflict(
+                f"intent {intent_id} is no longer in the running state"
+            )
+        raise IntentClaimLost(f"result write for intent {intent_id} rejected")
+
+    async def settle_intent_claim_blocked(
+        self, intent_id: int, token: str, reason: str
+    ) -> None:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """UPDATE exploration_nodes
+                   SET state='blocked', blocked_reason=NULLIF($1,''),
+                       completed_at=now(), unclaim_token=NULL
+                   WHERE id=$2 AND exploration_id=$3 AND kind='intent'
+                     AND state='running' AND unclaim_token=$4
+                   RETURNING id""",
+                reason, intent_id, self.exploration_id, token,
+            )
+            if value is not None:
+                return
+            current = await connection.fetchval(
+                """SELECT unclaim_token FROM exploration_nodes
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'""",
+                intent_id, self.exploration_id,
+            )
+        if current == token:
+            raise IntentStateConflict(
+                f"intent {intent_id} is no longer in the running state"
+            )
+        raise IntentClaimLost(f"blocked result write for intent {intent_id} rejected")
 
