@@ -352,3 +352,67 @@ async def test_runner_refuses_to_start_agent_when_finding_metadata_is_missing():
     assert database.retest_store.started == [72]
     assert database.retest_store.finished[-1][1] == "failed"
     assert database.retest_store.settlements[-1][1] is False
+
+
+@pytest.mark.asyncio
+async def test_runner_uses_replay_store_owner_attribution_before_clean_room_confirmation(tmp_path):
+    import sqlite3
+    import time
+
+    from artex.traffic import ReplayCapturedStore
+
+    path = tmp_path / "traffic.db"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """
+        CREATE TABLE exchanges (
+            id TEXT PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            method TEXT NOT NULL,
+            url TEXT NOT NULL,
+            task_id TEXT NOT NULL DEFAULT '',
+            incomplete INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        """
+        INSERT INTO exchanges(id,ts,method,url,task_id,incomplete)
+        VALUES(?,?,?,?,?,?)
+        """,
+        (
+            "clean-room-replay",
+            int(time.time()) + 2,
+            "GET",
+            "https://api.example.test/invoices/7",
+            "retest-51",
+            0,
+        ),
+    )
+    connection.commit()
+    connection.close()
+
+    retest = FakeRetest()
+    database = FakeDatabase(retest, (_binding(),))
+    runner = CleanRoomRetestRunner(
+        database,
+        provider=object(),
+        tools=ToolRegistry(),
+        transcripts=object(),
+        blob_store=object(),
+        browser_mcp_name="playwright",
+        traffic_enabled=True,
+        replay_store=ReplayCapturedStore(path),
+        session_factory=lambda **kwargs: FakeSession(
+            kwargs["tools"],
+            verdict="reproduced",
+        ),
+        scope_tools=lambda tools, task_id, owner: tools,
+    )
+
+    result = await runner.run(51)
+
+    assert result.judgement is not None
+    assert result.judgement.confirmed is True
+    assert result.judgement.replayed is True
+    assert database.retest_store.settlements[-1] == (72, True, "")
