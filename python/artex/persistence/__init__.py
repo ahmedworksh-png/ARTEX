@@ -13,6 +13,12 @@ from artex.persistence.better_proof import (
     qualifying_proof,
     repeats_proof,
 )
+from artex.persistence.triage import (
+    GOAL_INVALIDATING_FINDING_STATUSES,
+    NOTIFY_EVENT_FINDING_STATUS_CHANGED,
+    FindingTaskOwnershipError,
+    set_finding_statuses_with_notify,
+)
 from artex.persistence.finding_proof import (
     FindingProofCheck,
     FindingProofFence,
@@ -138,6 +144,10 @@ __all__ = [
     "FindingQuality",
     "FindingRecord",
     "FindingStore",
+    "GOAL_INVALIDATING_FINDING_STATUSES",
+    "NOTIFY_EVENT_FINDING_STATUS_CHANGED",
+    "FindingTaskOwnershipError",
+    "set_finding_statuses_with_notify",
     "FindingProofCheck",
     "FindingProofFence",
     "FindingProofVerificationError",
