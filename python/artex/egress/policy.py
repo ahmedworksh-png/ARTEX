@@ -228,9 +228,10 @@ def _unmap_network(network):
 
 
 def _clean_address(address):
-    if isinstance(address, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
-        return ipaddress.ip_address(str(address).split("%", 1)[0])
-    return ipaddress.ip_address(str(address).split("%", 1)[0])
+    normalized = ipaddress.ip_address(str(address).split("%", 1)[0])
+    if isinstance(normalized, ipaddress.IPv6Address) and normalized.ipv4_mapped is not None:
+        return normalized.ipv4_mapped
+    return normalized
 
 
 def translated_ipv4(address):
