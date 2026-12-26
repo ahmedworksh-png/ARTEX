@@ -11,6 +11,14 @@ from artex.egress.policy import (
     EgressResolutionError,
     translated_ipv4,
 )
+from artex.egress.scope_guard import (
+    ADB_ENDPOINTS_ENV,
+    SandboxProxyRegistry,
+    TaskScopeTargetGuard,
+    is_adb_endpoint,
+    parse_adb_endpoints,
+    task_scope_target_guard,
+)
 from artex.traffic.replay import (
     MAX_REPLAY_ROWS,
     ReplayCapturedStore,
@@ -18,6 +26,12 @@ from artex.traffic.replay import (
 )
 
 __all__ = [
+    "ADB_ENDPOINTS_ENV",
+    "SandboxProxyRegistry",
+    "TaskScopeTargetGuard",
+    "is_adb_endpoint",
+    "parse_adb_endpoints",
+    "task_scope_target_guard",
     "DEFAULT_DENIED_PREFIXES",
     "DenyRule",
     "EgressDecision",
