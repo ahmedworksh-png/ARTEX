@@ -334,6 +334,125 @@ async def test_settle_clean_room_requires_finished_run_and_note_restart_is_durab
 
 
 @pytest.mark.asyncio
+async def test_clean_room_context_exposes_only_bounded_proof_exchanges_and_quotes():
+    import io
+    from types import SimpleNamespace
+
+    connection = CleanRoomConnection()
+    connection.snapshot = {
+        "finding": {
+            "id": 77,
+            "name": "Secret finding title",
+            "summary": "Do not reveal this summary",
+            "evidence": {"poc": "private PoC"},
+        },
+        "clean_room": {
+            "evidence_version": 12,
+            "poe_level": 3,
+            "quotes": ["victim invoice ID 99"],
+        },
+        "constraints": [],
+    }
+    database = CleanRoomDatabase(connection)
+
+    class TrafficStore:
+        async def get(self, finding_id):
+            assert finding_id == 77
+            bindings = []
+            for index, role in enumerate(
+                ("proof", "verification", "baseline", "proof", "proof")
+            ):
+                snapshot = SimpleNamespace(
+                    source_traffic_id=f"tx-{index}",
+                    url=f"https://api.example.test/orders/{index}",
+                    method="POST",
+                    status=200,
+                    req_head=(
+                        "POST /orders HTTP/1.1\r\n"
+                        "Host: api.example.test\r\n"
+                        "Authorization: Bearer private-token\r\n"
+                        "Cookie: session=secret\r\n"
+                        "Content-Type: application/json\r\n"
+                    ),
+                    resp_head="HTTP/1.1 200 OK\r\n",
+                    req_len=2,
+                )
+                bindings.append(
+                    SimpleNamespace(role=role, snapshot=snapshot)
+                )
+            return SimpleNamespace(bindings=tuple(bindings))
+
+    class BlobStore:
+        def __init__(self):
+            self.calls = []
+
+        def open_body(self, snapshot, side):
+            self.calls.append((snapshot.source_traffic_id, side))
+            return io.BytesIO(b"{}"), 2
+
+    blobs = BlobStore()
+    result = await FindingRetestStore(database).clean_room_context_for_conversation(
+        51,
+        blobs,
+        traffic_store=TrafficStore(),
+    )
+
+    assert result is not None
+    assert result["clean_room"] is True
+    assert result["expected"] == {"response_contains": ["victim invoice ID 99"]}
+    assert "constraints" in result
+    assert len(result["exchanges"]) == 3
+    first = result["exchanges"][0]
+    assert first["method"] == "POST"
+    assert first["request_body"] == "{}"
+    assert first["expected_status"] == 200
+    assert "Authorization" in first["identity"]
+    assert "Cookie" in first["identity"]
+    assert "private-token" not in first["identity"]
+    assert "session=secret" not in first["identity"]
+    assert "Secret finding title" not in repr(result)
+    assert "Do not reveal this summary" not in repr(result)
+    assert "private PoC" not in repr(result)
+    assert all(side == "request" for _, side in blobs.calls)
+
+
+@pytest.mark.asyncio
+async def test_clean_room_context_rejects_normal_retests_and_missing_proof_bindings():
+    import pytest
+
+    connection = CleanRoomConnection()
+    connection.snapshot = {"finding": {"id": 77}}
+    database = CleanRoomDatabase(connection)
+    with pytest.raises(FindingRetestError, match="not a clean-room retest"):
+        await FindingRetestStore(database).clean_room_context_for_conversation(
+            51,
+            object(),
+            traffic_store=SimpleNamespace(get=lambda _: None),
+        )
+
+    connection = CleanRoomConnection()
+    connection.snapshot = {
+        "clean_room": {
+            "evidence_version": 12,
+            "poe_level": 3,
+            "quotes": ["exact quote"],
+        }
+    }
+    database = CleanRoomDatabase(connection)
+
+    class EmptyTraffic:
+        async def get(self, finding_id):
+            return SimpleNamespace(bindings=())
+
+    with pytest.raises(FindingRetestError, match="no recorded proof exchange"):
+        await FindingRetestStore(database).clean_room_context_for_conversation(
+            51,
+            object(),
+            traffic_store=EmptyTraffic(),
+        )
+
+
+@pytest.mark.asyncio
 async def test_record_result_rejects_fixed_clean_room_verdict():
     c = CleanRoomConnection()
     c.retest_status = "running"
