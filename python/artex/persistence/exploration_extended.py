@@ -219,6 +219,71 @@ def _inherited_intent_terminal(state: str) -> bool:
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
+    async def verify_finding_proof_for_node(
+        self,
+        node_id: int,
+        exchange_exists: Any,
+    ) -> Any:
+        """Verify current bound capture evidence for a finding graph node."""
+        from artex.persistence.finding_proof import verify_finding_proof_for_node
+
+        return await verify_finding_proof_for_node(
+            self.database,
+            node_id,
+            exchange_exists,
+        )
+
+    async def link_and_mark_goal_met(
+        self,
+        evidence_node_id: int,
+        goal_id: int,
+        *,
+        fence: Any = None,
+    ) -> bool:
+        """Link proof and mark a local goal met under the shared evidence lock."""
+        from artex.persistence.finding_proof import link_and_mark_goal_met
+
+        return await link_and_mark_goal_met(
+            self.database,
+            self.exploration_id,
+            evidence_node_id,
+            goal_id,
+            fence,
+        )
+
+    async def verify_and_link_finding_proof(
+        self,
+        node_id: int,
+        goal_id: int,
+        exchange_exists: Any,
+    ) -> tuple[Any, bool]:
+        """Verify a finding, then fence the goal write to that exact evidence version."""
+        from artex.persistence.finding_proof import (
+            FindingProofFence,
+            link_and_mark_goal_met,
+            verify_finding_proof_for_node,
+        )
+
+        check = await verify_finding_proof_for_node(
+            self.database,
+            node_id,
+            exchange_exists,
+        )
+        if not check.proven:
+            return check, False
+        fence = FindingProofFence(
+            finding_id=check.finding_id,
+            evidence_version=check.evidence_version,
+        )
+        marked = await link_and_mark_goal_met(
+            self.database,
+            self.exploration_id,
+            node_id,
+            goal_id,
+            fence,
+        )
+        return check, marked
+
     async def append_finding_counterevidence_for_task(
         self,
         task_id: int,
