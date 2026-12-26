@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable
+from threading import RLock
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -148,6 +149,7 @@ class CleanRoomRun:
     browser_available: bool = False
     on_target: bool = False
     seen: bool = False
+    _lock: Any = field(default_factory=RLock, repr=False, compare=False)
 
     @classmethod
     def from_bindings(
@@ -201,13 +203,16 @@ class CleanRoomRun:
                 filtered.add(_BrowserTool(tool, self, suffix))
             elif name in CLEAN_ROOM_TOOLS:
                 filtered.add(tool)
-        self.browser_available = browser_available
+        with self._lock:
+            self.browser_available = browser_available
         return filtered
 
     def browser_check(self) -> dict[str, Any]:
         if not self.in_browser:
             return {}
-        if not self.browser_available:
+        with self._lock:
+            browser_available = self.browser_available
+        if not browser_available:
             return {
                 "available": False,
                 "note": (
@@ -242,20 +247,23 @@ class CleanRoomRun:
             parsed = urlsplit(raw if "://" in raw else "https://" + raw)
             if parsed.scheme.lower() not in {"http", "https"}:
                 raise ValueError("a clean-room session opens http and https pages only")
-        self.on_target = False
+        with self._lock:
+            self.on_target = False
 
     def url_on_target(self, raw_url: str) -> bool:
         hostname = _host(raw_url)
         return bool(hostname and hostname in self.hosts)
 
     def observe(self, name: str, output: str) -> None:
+        update_target = False
+        on_target = False
         if name != CLEAN_ROOM_CONSOLE_TOOL:
             page_url = clean_room_browser_page_url(output)
             if page_url is not None:
-                self.on_target = self.url_on_target(page_url)
+                update_target = True
+                on_target = self.url_on_target(page_url)
             elif name in CLEAN_ROOM_NAV_TOOLS:
-                self.on_target = False
-
+                update_target = True
         marker = re.escape(self.marker)
         if name == CLEAN_ROOM_CONSOLE_TOOL:
             pattern = rf"(?m)^\[LOG\] {marker} @ "
@@ -264,8 +272,13 @@ class CleanRoomRun:
                 rf'(?m)^- \["(?:alert|confirm|prompt)" dialog with message '
                 rf'"{marker}"\]: can be handled by '
             )
-        if re.search(pattern, output or "") and self.on_target:
-            self.seen = True
+        hit = re.search(pattern, output or "") is not None
+        with self._lock:
+            if update_target:
+                self.on_target = on_target
+            if hit and self.on_target:
+                self.seen = True
+
 
     async def judge(
         self,
@@ -288,7 +301,15 @@ class CleanRoomRun:
             return CleanRoomJudgement(False, error or f"retest ended with status {status}")
         if verdict != "reproduced":
             return CleanRoomJudgement(False, f"{verdict}: {summary}".strip(": "))
+        if not self.proof_exchanges:
+            return CleanRoomJudgement(
+                False,
+                "no recorded exchange to reproduce; record the verdict inconclusive",
+            )
 
+        with self._lock:
+            browser_available = self.browser_available
+            marker_seen_state = self.seen
         unchecked: list[str] = []
         replayed = False
         if not traffic_enabled:
@@ -324,9 +345,9 @@ class CleanRoomRun:
 
         marker_seen: bool | None = None
         if self.in_browser:
-            if not self.browser_available:
+            if not browser_available:
                 unchecked.append("no browser was available to see the script run")
-            elif not self.seen:
+            elif not marker_seen_state:
                 return CleanRoomJudgement(
                     False,
                     "the session reported a reproduction, but its marker was not seen running in the browser",
@@ -359,12 +380,96 @@ class CleanRoomRun:
         )
 
 
+class CleanRoomSessionRegistry:
+    """Binds in-memory browser/replay observations to one active conversation."""
+
+    def __init__(self) -> None:
+        self._runs: dict[int, CleanRoomRun] = {}
+        self._lock = RLock()
+
+    def register(self, conversation_id: int, run: CleanRoomRun) -> None:
+        if isinstance(conversation_id, bool) or not isinstance(conversation_id, int) or conversation_id <= 0:
+            raise ValueError("conversation_id must be a positive integer")
+        if not isinstance(run, CleanRoomRun):
+            raise TypeError("run must be CleanRoomRun")
+        with self._lock:
+            if conversation_id in self._runs:
+                raise ValueError(f"clean-room conversation {conversation_id} is already active")
+            self._runs[conversation_id] = run
+
+    def get(self, conversation_id: int) -> CleanRoomRun | None:
+        with self._lock:
+            return self._runs.get(conversation_id)
+
+    def unregister(self, conversation_id: int) -> CleanRoomRun | None:
+        with self._lock:
+            return self._runs.pop(conversation_id, None)
+
+    async def context_for_conversation(
+        self,
+        conversation_id: int,
+        retest_store: Any,
+        blob_store: Any,
+        *,
+        traffic_store: Any = None,
+    ) -> dict[str, Any] | None:
+        run = self.get(conversation_id)
+        if run is None:
+            raise PermissionError("this clean-room session is not running")
+        if run.meta_error:
+            raise RuntimeError(run.meta_error)
+        return await retest_store.clean_room_context_for_conversation(
+            conversation_id,
+            blob_store,
+            traffic_store=traffic_store,
+            browser_check=run.browser_check(),
+        )
+
+    async def finish(
+        self,
+        conversation_id: int,
+        retest_store: Any,
+        *,
+        traffic_enabled: bool,
+        replay_probe: ReplayProbe | None,
+        timed_out: bool = False,
+    ) -> CleanRoomJudgement | None:
+        run = self.get(conversation_id)
+        if run is None:
+            return None
+        try:
+            retest = await retest_store.for_conversation(conversation_id)
+            if retest is None:
+                judgement = CleanRoomJudgement(
+                    False,
+                    "the clean-room retest could not be read",
+                )
+                return judgement
+            judgement = await run.judge(
+                status=retest.status,
+                verdict=retest.verdict,
+                summary=retest.summary,
+                error=retest.error,
+                traffic_enabled=traffic_enabled,
+                replay_probe=replay_probe,
+                owner=f"retest-{conversation_id}",
+                timed_out=timed_out,
+            )
+            await run.settle(retest_store, retest.id, judgement)
+            return judgement
+        finally:
+            self.unregister(conversation_id)
+
+
+
+
 __all__ = [
     "CLEAN_ROOM_BODY_BYTES",
     "CLEAN_ROOM_HEAD_BYTES",
     "CLEAN_ROOM_TOOLS",
     "CleanRoomJudgement",
     "CleanRoomRun",
+    "CleanRoomSessionRegistry",
     "clean_room_browser_page_url",
     "clean_room_runs_script",
     "finding_runs_in_browser",
