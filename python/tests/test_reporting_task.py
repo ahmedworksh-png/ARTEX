@@ -95,7 +95,7 @@ def test_task_report_summary_sorts_severity_and_excludes_invalid_triage():
     assert "| High | 1 |" in rendered
     assert "| Low | 1 |" in rendered
     assert "| Other / unrated | 2 |" in rendered
-    assert "**Verification**: Blocked 1 · Lookup failed 2 · No record 1" in rendered
+    assert "**Verification**: Blocked 1 · No record 3" in rendered
     assert rendered.index("[HIGH] BOLA") < rendered.index("[LOW] cookie flag")
     assert rendered.index("[LOW] cookie flag") < rendered.index("[INFORMATIONAL] banner disclosure")
     assert "excluded critical" not in rendered
