@@ -36,6 +36,12 @@ class TrafficExchangeNotFound(LookupError):
 DecoyTrafficChecker = Callable[[int, Sequence[str]], Any]
 
 
+def _row_id(row: Any) -> int:
+    if isinstance(row, int) and not isinstance(row, bool):
+        return row
+    return int(_value(row, "id", row[0] if not isinstance(row, Mapping) else 0))
+
+
 def _value(row: Any, key: str, default: Any = None) -> Any:
     if row is None:
         return default
@@ -371,7 +377,7 @@ async def reopen_goals_proved_by_node_tx(
         KIND_FACT,
         FACT_SUBTYPE_CAPABILITY,
     )
-    candidate_ids = [int(_value(row, "id", row[0] if not isinstance(row, Mapping) else 0)) for row in candidate_rows]
+    candidate_ids = [_row_id(row) for row in candidate_rows]
     if not candidate_ids:
         return ()
 
@@ -516,7 +522,7 @@ async def reopen_goals_proved_by_node_tx(
         sorted(goals_to_reopen),
         KIND_GOAL,
     )
-    return tuple(sorted(int(_value(row, "id", row[0] if not isinstance(row, Mapping) else 0)) for row in updated))
+    return tuple(sorted(_row_id(row) for row in updated))
 
 
 __all__ = [
