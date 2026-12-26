@@ -506,7 +506,10 @@ async def test_postgres_exploration_store_records_finding_and_graph_links_atomic
         assert finding["name"] == "Cross-account order access"
         assert finding["severity"] == "medium"
         assert finding["status"] == "pending"
-        assert list(finding["asset_ids"]) == []
+        asset_values = finding["asset_ids"]
+        if isinstance(asset_values, str):
+            asset_values = json.loads(asset_values)
+        assert list(asset_values) == []
         assert node["exploration_id"] == exploration_id
         assert node["kind"] == "finding"
         assert node["priority"] == 9
