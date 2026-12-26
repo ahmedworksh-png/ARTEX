@@ -28,6 +28,7 @@ class SecretColumn:
     table: str
     column: str
     setting: str = ""
+    json_value: bool = False
 
     @property
     def aad(self) -> str:
@@ -259,11 +260,11 @@ def open_json(column: SecretColumn, raw_json: str, box: SecretBox | None) -> str
 
 
 def seal_secret(column: SecretColumn, value: str, box: SecretBox) -> str:
-    return seal_json(column, value, box) if column.table == "json" else box.seal_text(column, value)
+    return seal_json(column, value, box) if column.json_value else box.seal_text(column, value)
 
 
 def open_secret(column: SecretColumn, value: str, box: SecretBox | None) -> str:
-    if column.table == "json":
+    if column.json_value:
         return open_json(column, value, box)
     if not value.startswith(SECRET_PREFIX):
         return value
