@@ -10,7 +10,6 @@ from artex.domain.traffic import TrafficRef
 from artex.evidence.snapshot import traffic_snapshot_id
 from artex.persistence.traffic_evidence import (
     EvidenceBindingNotFoundError,
-    GoalRevalidationRequired,
     PreparedTrafficEvidence,
     TrafficEvidenceSnapshot,
     FindingTrafficStore,
@@ -76,6 +75,8 @@ class MutationConnection:
         self.calls.append(("fetch", query, args))
         if "SELECT id FROM finding_traffic_bindings" in query:
             return self.order_rows
+        if "SELECT g.id" in query and "FOR UPDATE" in query:
+            return []
         raise AssertionError(f"unexpected fetch: {query}")
 
 
@@ -149,14 +150,18 @@ async def test_add_supporting_binding_inserts_snapshot_and_bumps_version():
 
 
 @pytest.mark.asyncio
-async def test_add_explicit_proof_requires_revalidator_and_rolls_back():
+async def test_add_explicit_proof_uses_builtin_goal_revalidation_when_no_override():
     database, store = _store()
-    with pytest.raises(GoalRevalidationRequired, match="adding explicit proof"):
-        await store.add_bindings(12, 4, (_prepared("proof"),))
+    added = await store.add_bindings(12, 4, (_prepared("proof"),))
 
-    assert database.rolled_back
-    assert not database.committed
+    assert added is True
+    assert database.committed
+    assert not database.rolled_back
     assert database.connection.updated_versions == 1
+    assert any(
+        "SELECT g.id" in query and "FOR UPDATE" in query
+        for _, query, _ in database.connection.calls
+    )
 
 
 @pytest.mark.asyncio
@@ -245,16 +250,20 @@ async def test_edit_note_or_same_proof_tier_does_not_revalidate_goal():
 
 
 @pytest.mark.asyncio
-async def test_downgrading_or_removing_proof_requires_revalidation():
+async def test_downgrading_or_removing_proof_uses_builtin_revalidation():
     for kwargs in (
         {"role": "supporting"},
         {"role": "baseline"},
         {"remove": True},
     ):
         database, store = _store()
-        with pytest.raises(GoalRevalidationRequired):
-            await store.edit_binding(12, 70, 4, **kwargs)
-        assert database.rolled_back
+        await store.edit_binding(12, 70, 4, **kwargs)
+        assert database.committed
+        assert not database.rolled_back
+        assert any(
+            "SELECT g.id" in query and "FOR UPDATE" in query
+            for _, query, _ in database.connection.calls
+        )
 
     database, store = _store()
     seen = []
