@@ -14,7 +14,8 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+from threading import RLock
 
 MAX_JITTER_SECONDS = 0.250
 MAX_SHARED_BODY_BYTES = 2 << 20
@@ -144,12 +145,16 @@ def host_key(raw_url: str) -> str:
         port = parsed.port
     except ValueError as exc:
         raise ValueError("governor URL contains an invalid port") from exc
-    hostname = parsed.hostname.rstrip(".")
+    hostname = unquote(parsed.hostname).rstrip(".")
     try:
         import ipaddress
 
         address = ipaddress.ip_address(hostname.split("%", 1)[0])
-        hostname = str(address)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        hostname = str(address) + (
+            "%" + hostname.split("%", 1)[1] if "%" in hostname else ""
+        )
     except ValueError:
         try:
             hostname = hostname.encode("idna").decode("ascii").lower().rstrip(".")
@@ -248,7 +253,7 @@ class Governor:
         if state is None:
             state = _HostState(
                 slots=asyncio.Semaphore(max(self.profile.max_per_host, 1)),
-                tokens=float(max(self.profile.burst, 1)),
+                tokens=float(max(self.profile.burst, 0)),
                 last=self._clock(),
             )
             self._hosts[key] = state
@@ -258,7 +263,7 @@ class Governor:
         now = self._clock()
         elapsed = max(0.0, now - state.last)
         state.tokens = min(
-            float(max(self.profile.burst, 1)),
+            float(max(self.profile.burst, 0)),
             state.tokens + elapsed * self.profile.rps,
         )
         state.last = now
@@ -592,6 +597,37 @@ async def _normalize_response(raw: Any, url: str) -> GovernedResponse:
     )
 
 
+EgressGovernor = Governor
+
+_current_lock = RLock()
+_current_governor: Governor | None = None
+
+
+def current_governor() -> Governor:
+    """Return the process governor, initialized lazily from ARTEX_NOISE_PROFILE."""
+    global _current_governor
+    with _current_lock:
+        if _current_governor is None:
+            _current_governor = Governor(profile_from_env())
+        return _current_governor
+
+
+def current_profile() -> Profile:
+    return current_governor().profile
+
+
+def set_profile(profile: Profile) -> Governor:
+    """Publish a new governor; already-running requests keep their old instance."""
+    if not isinstance(profile, Profile):
+        raise TypeError("profile must be a Profile")
+    global _current_governor
+    replacement = Governor(profile)
+    with _current_lock:
+        _current_governor = replacement
+    return replacement
+
+
+
 __all__ = [
     "MAX_JITTER_SECONDS",
     "MAX_SHARED_BODY_BYTES",
@@ -602,7 +638,10 @@ __all__ = [
     "Governor",
     "HostNoise",
     "Profile",
+    "current_governor",
+    "current_profile",
     "host_key",
     "profile_by_name",
     "profile_from_env",
+    "set_profile",
 ]
