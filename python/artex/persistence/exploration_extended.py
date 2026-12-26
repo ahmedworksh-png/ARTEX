@@ -14,6 +14,15 @@ from artex.persistence.exploration import (
 )
 
 
+
+
+@dataclass(frozen=True, slots=True)
+class Edge:
+    source_id: int
+    relation: str
+    destination_id: int
+
+
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
@@ -205,3 +214,63 @@ class ExplorationStore(_ExplorationStore):
                 self.exploration_id, limit,
             )
         return tuple(_node_from_row(row) for row in rows)
+
+    async def nodes_by_ids(self, ids: tuple[int, ...] | list[int]) -> tuple[Node, ...]:
+        if not ids:
+            return ()
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                f"SELECT {_NODE_COLUMNS} FROM exploration_nodes "
+                "WHERE exploration_id=$1 AND id = ANY($2::bigint[]) ORDER BY id",
+                self.exploration_id, list(ids),
+            )
+        return tuple(_node_from_row(row) for row in rows)
+
+    async def edges_touching(
+        self, ids: tuple[int, ...] | list[int]
+    ) -> tuple[Edge, ...]:
+        if not ids:
+            return ()
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT src_id, rel, dst_id FROM exploration_edges
+                   WHERE exploration_id=$1
+                     AND (src_id = ANY($2::bigint[]) OR dst_id = ANY($2::bigint[]))""",
+                self.exploration_id, list(ids),
+            )
+        return tuple(
+            Edge(source_id=int(row[0]), relation=str(row[1]), destination_id=int(row[2]))
+            for row in rows
+        )
+
+    async def edges(self, limit: int = 0) -> tuple[Edge, ...]:
+        if limit <= 0:
+            limit = 5000
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT src_id, rel, dst_id FROM exploration_edges
+                   WHERE exploration_id=$1 LIMIT $2""",
+                self.exploration_id, limit,
+            )
+        return tuple(
+            Edge(source_id=int(row[0]), relation=str(row[1]), destination_id=int(row[2]))
+            for row in rows
+        )
+
+    async def facts_yielded(self, intent_id: int) -> tuple[int, ...]:
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT node.id
+                   FROM exploration_edges AS edge
+                   JOIN exploration_nodes AS node
+                     ON node.id=edge.dst_id
+                    AND node.exploration_id=edge.exploration_id
+                   WHERE edge.exploration_id=$1
+                     AND edge.src_id=$2
+                     AND edge.rel='yields'
+                     AND node.kind='fact'
+                   ORDER BY node.id""",
+                self.exploration_id, intent_id,
+            )
+        return tuple(int(row[0]) for row in rows)
+

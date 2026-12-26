@@ -25,7 +25,8 @@ component reaches its parity gate.
   deadlock retries, transactional migrations and SHA-256 migration history checks.
 - Async ExplorationStore methods for constraints, task launch options, intent
   reference pagination, guarded open-intent rollback, fact-subtype reads, atomic
-  node/anchor/edge creation, task-scoped node reads and pagination.
+  node/anchor/edge creation, task-scoped node reads and pagination, edge adjacency
+  lookups and yielded-fact traversal.
 - Contract tests plus an optional PostgreSQL 16 integration test in CI.
 
 ## Not yet a complete ARTEX port

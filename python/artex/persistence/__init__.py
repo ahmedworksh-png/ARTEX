@@ -11,7 +11,7 @@ from artex.persistence.exploration import (
     Node,
     TaskLaunchOptions,
 )
-from artex.persistence.exploration_extended import ExplorationStore
+from artex.persistence.exploration_extended import Edge, ExplorationStore
 from artex.persistence.migrations import (
     Migration,
     MigrationError,
@@ -24,6 +24,7 @@ __all__ = [
     "Constraint",
     "Database",
     "DatabaseOpenError",
+    "Edge",
     "ExplorationStore",
     "MAX_OPEN_CONNECTIONS",
     "Migration",
