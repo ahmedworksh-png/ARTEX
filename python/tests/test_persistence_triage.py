@@ -97,6 +97,8 @@ class TriageConnection:
         if "SELECT evidence_version FROM findings WHERE id=$1 FOR UPDATE" in query:
             record = self.findings.get(args[0])
             return {"evidence_version": record["evidence_version"]} if record else None
+        if "SELECT category_id FROM tasks WHERE id=$1 AND deleted_at IS NULL" in query:
+            return {"category_id": None}
         if "SELECT vulnclass,COALESCE(name,'') AS name,severity,summary" in query:
             record = self.findings.get(args[0])
             return dict(record) if record else None
@@ -106,6 +108,10 @@ class TriageConnection:
         self.calls.append(("fetch", query, args))
         if "SELECT g.id" in query and "FOR UPDATE" in query:
             self.reopened.append(args[0])
+            return []
+        if "SELECT company_id FROM task_scope" in query:
+            return []
+        if "LEFT JOIN LATERAL" in query:
             return []
         raise AssertionError(f"unexpected fetch: {query}")
 
