@@ -455,7 +455,7 @@ async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
     if not dsn:
         pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
     database = await Database.open(dsn, min_size=1, max_size=5)
-    exploration_id = task_id = intent_id = finding_id = node_id = goal_id = asset_id = 0
+    exploration_id = task_id = intent_id = finding_id = node_id = goal_id = stale_goal_id = asset_id = 0
     try:
         suffix = uuid.uuid4().hex[:12]
         host = f"proof-{suffix}.example.test"
@@ -488,6 +488,13 @@ async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
         goal_id = await store.add_node(
             "goal",
             {"text": "prove cross-account order access"},
+            5,
+            "open",
+            "goals",
+        )
+        stale_goal_id = await store.add_node(
+            "goal",
+            {"text": "must not close using stale proof"},
             5,
             "open",
             "goals",
@@ -603,12 +610,14 @@ async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
 
         stale_mark = await store.link_and_mark_goal_met(
             node_id,
-            goal_id,
+            stale_goal_id,
             fence=FindingProofFence(check.finding_id, check.evidence_version),
         )
         assert stale_mark is False
         latest_goal = await store.get_node(goal_id)
+        stale_goal = await store.get_node(stale_goal_id)
         assert latest_goal is not None and latest_goal.state == "met"
+        assert stale_goal is not None and stale_goal.state == "open"
     finally:
         async with database.acquire() as connection:
             if finding_id:
@@ -637,15 +646,16 @@ async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
                     "DELETE FROM exploration_nodes WHERE id=$1",
                     node_id,
                 )
-            if goal_id:
-                await connection.execute(
-                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
-                    goal_id,
-                )
-                await connection.execute(
-                    "DELETE FROM exploration_nodes WHERE id=$1",
-                    goal_id,
-                )
+            for cleanup_goal_id in (goal_id, stale_goal_id):
+                if cleanup_goal_id:
+                    await connection.execute(
+                        "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                        cleanup_goal_id,
+                    )
+                    await connection.execute(
+                        "DELETE FROM exploration_nodes WHERE id=$1",
+                        cleanup_goal_id,
+                    )
             if intent_id:
                 await connection.execute(
                     "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
