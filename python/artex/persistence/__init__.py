@@ -18,6 +18,8 @@ from artex.persistence.exploration_extended import (
     IntentStateConflict,
     INTENT_CLAIM_HEARTBEAT_SECONDS,
     INTENT_CLAIM_TTL_SECONDS,
+    collect_kind_pages,
+    normalize_intent_schedule,
 )
 from artex.persistence.migrations import (
     Migration,
@@ -36,6 +38,8 @@ __all__ = [
     "IntentStateConflict",
     "INTENT_CLAIM_HEARTBEAT_SECONDS",
     "INTENT_CLAIM_TTL_SECONDS",
+    "collect_kind_pages",
+    "normalize_intent_schedule",
     "ExplorationStore",
     "MAX_OPEN_CONNECTIONS",
     "Migration",

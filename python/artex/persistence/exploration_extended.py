@@ -81,7 +81,9 @@ def normalize_intent_schedule(payload: dict[str, Any]) -> dict[str, Any]:
         + (("." + fraction.rstrip("0")) if fraction and fraction.rstrip("0") else "")
         + "Z"
     )
-    whole_seconds = math.floor(parsed_utc.timestamp())
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = parsed_utc - epoch
+    whole_seconds = delta.days * 86_400 + delta.seconds
     normalized["not_before_unix"] = whole_seconds + int(
         bool(fraction and any(digit != "0" for digit in fraction))
     )
@@ -667,5 +669,59 @@ class ExplorationStore(_ExplorationStore):
             if next_before <= 0 or (before > 0 and next_before >= before):
                 return tuple(collected)
             before = next_before
+    async def waive_goal(self, goal_id: int, reason: str, actor: str = "") -> str:
+        """Atomically abandon an open goal and persist the operator sign-off."""
+        patch: dict[str, Any] = {
+            "waived_by_operator": True,
+            "waiver_reason": reason,
+            "waived_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace(
+                "+00:00", "Z"
+            ),
+        }
+        if actor:
+            patch["waived_by"] = actor
+        raw = json.dumps(patch, ensure_ascii=False, separators=(",", ":"))
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """UPDATE exploration_nodes
+                   SET payload=payload || $1::jsonb,
+                       state='abandoned',
+                       content_version=content_version+1
+                   WHERE id=$2 AND exploration_id=$3
+                     AND kind='goal' AND state='open'
+                   RETURNING COALESCE(payload->>'text', '')""",
+                raw, goal_id, self.exploration_id,
+            )
+        if value is None:
+            raise LookupError("open goal does not exist")
+        return str(value)
+
+    async def count_abandoned_goals(self) -> int:
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                """SELECT COUNT(*) FROM exploration_nodes
+                   WHERE exploration_id=$1 AND kind='goal' AND state='abandoned'""",
+                self.exploration_id,
+            )
+        return int(value or 0)
+
+    async def delete_goal(self, goal_id: int) -> None:
+        async with self.database.acquire() as connection:
+            status = await connection.execute(
+                """DELETE FROM exploration_nodes
+                   WHERE id=$1 AND exploration_id=$2 AND kind='goal'""",
+                goal_id, self.exploration_id,
+            )
+        if _affected_rows(status) == 0:
+            raise LookupError("goal does not exist")
+
+    async def stats(self) -> dict[str, int]:
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT kind, count(*) FROM exploration_nodes
+                   WHERE exploration_id=$1 GROUP BY kind""",
+                self.exploration_id,
+            )
+        return {str(row[0]): int(row[1]) for row in rows}
 
 
