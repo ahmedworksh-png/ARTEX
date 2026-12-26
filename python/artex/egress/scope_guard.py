@@ -41,7 +41,8 @@ def _valid_endpoint_host(host: str) -> str | None:
     except ValueError:
         return normalized
 
-    address = address.ipv4_mapped or address
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
     if (
         address.is_unspecified
         or address.is_link_local
