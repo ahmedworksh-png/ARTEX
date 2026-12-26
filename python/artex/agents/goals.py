@@ -47,6 +47,12 @@ class AssetScopeWriter(Protocol):
     ) -> Any: ...
 
 
+class AssetScopeGuard(Protocol):
+    """Runtime check for platform-owned endpoints that must not enter scope."""
+
+    def __call__(self, task_id: int, value: str) -> str | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class GoalSpec:
     text: str
