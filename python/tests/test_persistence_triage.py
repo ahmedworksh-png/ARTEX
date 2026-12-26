@@ -390,13 +390,15 @@ async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_e
         assert invalid_goal is not None and invalid_goal.state == "open"
         assert accepted_goal is not None and accepted_goal.state == "open"
 
+        # Model a separate accepted proof/capability that has settled this goal.
+        await exploration.set_node_state(accepted_goal_id, "met")
         second = await database.finding_store().set_status_with_notify(
             finding_id,
             "risk_accepted",
         )
         assert second.changed and second.notified
         accepted_goal = await exploration.get_node(accepted_goal_id)
-        assert accepted_goal is not None and accepted_goal.state == "open"
+        assert accepted_goal is not None and accepted_goal.state == "met"
 
         no_op = await database.finding_store().set_status_with_notify(
             finding_id,
