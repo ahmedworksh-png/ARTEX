@@ -97,27 +97,14 @@ def _host_network(value: str) -> str:
     return str(ipaddress.ip_network(f"{address}/{prefix}", strict=False))
 
 
-def _normalize(kind: str, value: str, *, connection: Any = None) -> _NormalizedScope:
+def _normalize(kind: str, value: str) -> _NormalizedScope:
     kind = str(kind or "").strip().lower()
     raw = str(value or "").strip()
     if not raw:
         raise TaskScopeError("value must not be empty")
 
     if kind == "company":
-        if connection is None:
-            raise TaskScopeError("company lookup requires a database connection")
-        try:
-            company_id = int(raw, 10)
-        except ValueError:
-            nkey = " ".join(raw.lower().split())
-            row = None
-            if nkey:
-                row = connection  # type: ignore[assignment]
-                # The caller passes a connection that supports await; this branch
-                # is resolved by the async method before calling _normalize.
-                raise TaskScopeError("company name lookup must use add_agent_scope")
-            raise TaskScopeError(f"company does not exist: {raw}")
-        return _NormalizedScope(kind=kind, company_id=company_id)
+        raise TaskScopeError("company values must be resolved by TaskScopeStore")
 
     if kind in {"root_domain", "subdomain", "exact_host"}:
         host = _strip_host_port(raw)
