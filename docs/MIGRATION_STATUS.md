@@ -59,7 +59,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; Markdown AST heading reindentation and unsupported-claim scanning remain unported. Configuration functions are not yet wired through the API/server or deployment lifecycle.
+- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; Markdown AST heading reindentation and unsupported-claim scanning remain unported. CSV export and bounded safe per-finding filenames have a Python slice; the full ZIP archive writer, traffic attachments and canonical CWE pack are still outstanding. Configuration functions are not yet wired through the API/server or deployment lifecycle.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 

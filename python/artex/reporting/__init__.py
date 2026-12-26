@@ -1,5 +1,15 @@
 """Evidence-aware report formatting primitives."""
 
+from artex.reporting.exports import (
+    CSV_HEADERS,
+    MAX_FINDING_FILENAME_BASE_BYTES,
+    csv_cell,
+    finding_filename,
+    finding_traffic_ids,
+    finding_title,
+    findings_csv,
+    sort_findings_for_export,
+)
 from artex.reporting.quality import (
     HEADING_NAME_MAX_RUNES,
     REPORT_MAX_REPORT_BYTES,
@@ -24,6 +34,14 @@ from artex.reporting.quality import (
 )
 
 __all__ = [
+    "CSV_HEADERS",
+    "MAX_FINDING_FILENAME_BASE_BYTES",
+    "csv_cell",
+    "finding_filename",
+    "finding_traffic_ids",
+    "finding_title",
+    "findings_csv",
+    "sort_findings_for_export",
     "HEADING_NAME_MAX_RUNES",
     "REPORT_MAX_REPORT_BYTES",
     "Quality",

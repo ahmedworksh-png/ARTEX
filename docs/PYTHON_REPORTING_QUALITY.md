@@ -22,3 +22,11 @@ absolute-claim checks, coverage residual renderer, findings Markdown/CSV exports
 safe ZIP naming, traffic evidence attachments, or archived aggregates. Those
 features need their own parity tests, especially where Markdown input is
 untrusted.
+
+
+## Finding exports
+
+`reporting.exports` ports the CSV surface and safe per-finding filename builder.
+Spreadsheet formula prefixes are neutralized, filenames are normalized and
+bounded in UTF-8 bytes, and the finding ID suffix is preserved. CWE resolution is
+injected; without the migrated knowledge pack the CWE column remains empty.
