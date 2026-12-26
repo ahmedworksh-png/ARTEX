@@ -1,17 +1,33 @@
 """Transactional reads of immutable finding-to-traffic evidence bindings."""
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 import asyncio
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
+import inspect
 
 from artex.evidence.store import EvidenceBlobStore
+from artex.domain.traffic import (
+    TrafficRef,
+    explicit_proof_traffic_role,
+    normalize_traffic_refs,
+    proof_bearing_traffic_role,
+    proof_selection_tier,
+    valid_traffic_role,
+)
+from artex.evidence.snapshot import traffic_snapshot_id
+from artex.persistence.traffic_locks import (
+    EvidenceVersionConflict,
+    bump_finding_evidence_version_tx,
+    lock_finding_evidence_tx,
+)
 from artex.config.secrets import (
     TRAFFIC_REQUEST_HEAD,
     TRAFFIC_RESPONSE_HEAD,
+    SecretError,
     SecretError,
     open_secret,
 )
@@ -25,6 +41,14 @@ class FindingTrafficError(RuntimeError):
 
 class FindingTrafficNotFound(FindingTrafficError):
     """The standalone finding does not exist."""
+
+
+class EvidenceBindingNotFoundError(FindingTrafficError):
+    """The requested traffic binding is not attached to this finding."""
+
+
+class GoalRevalidationRequired(FindingTrafficError):
+    """A proof-changing edit requires a transactional goal revalidator."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +87,12 @@ class FindingTrafficBinding:
     note: str
     position: int
     created_at: datetime
+    snapshot: TrafficEvidenceSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTrafficEvidence:
+    ref: TrafficRef
     snapshot: TrafficEvidenceSnapshot
 
 
@@ -169,6 +199,267 @@ class FindingTrafficStore:
 
     def __init__(self, database: Any) -> None:
         self.database = database
+
+    async def add_bindings(
+        self,
+        finding_id: int,
+        expected_version: int,
+        prepared: Sequence[PreparedTrafficEvidence],
+        *,
+        goal_revalidator: Any = None,
+    ) -> bool:
+        """Append prepared traffic evidence under task/archive and version locks.
+
+        The goal revalidator receives (connection, finding_node_id) and must
+        perform its work inside the current transaction. If an explicit proof
+        is inserted but no revalidator is supplied, this transaction rolls back.
+        """
+        if not prepared:
+            return False
+        if any(not isinstance(item, PreparedTrafficEvidence) for item in prepared):
+            raise TypeError("prepared must contain PreparedTrafficEvidence values")
+        normalized_refs = normalize_traffic_refs(tuple(item.ref for item in prepared))
+        if len(normalized_refs) != len(prepared):
+            raise ValueError("prepared traffic refs must already be normalized")
+        for item in prepared:
+            if not valid_traffic_role(item.ref.role):
+                raise ValueError("invalid traffic role")
+            if item.ref.traffic_id != item.snapshot.source_traffic_id.strip():
+                raise ValueError("prepared reference does not match snapshot source_traffic_id")
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            await lock_finding_evidence_tx(connection, finding_id, expected_version)
+            next_position = int(
+                await connection.fetchval(
+                    "SELECT COALESCE(MAX(position)+1,0) "
+                    "FROM finding_traffic_bindings WHERE finding_id=$1",
+                    finding_id,
+                )
+                or 0
+            )
+            changed = False
+            added_explicit_proof = False
+
+            for item in prepared:
+                snapshot = item.snapshot
+                if traffic_snapshot_id(snapshot) != snapshot.id:
+                    raise ValueError("evidence snapshot metadata hash mismatch")
+                normalized = snapshot.normalize()
+                created_at = normalized.created_at
+                if created_at is None or (
+                    created_at.year == 1 and created_at.month == 1
+                    and created_at.day == 1
+                ):
+                    normalized = replace(normalized, created_at=datetime.now(timezone.utc))
+                if self.database.secret_box is None:
+                    raise SecretError("secrets at rest: key not initialized")
+                request_head = self.database.secret_box.seal_text(
+                    TRAFFIC_REQUEST_HEAD,
+                    normalized.req_head,
+                )
+                response_head = self.database.secret_box.seal_text(
+                    TRAFFIC_RESPONSE_HEAD,
+                    normalized.resp_head,
+                )
+                await connection.execute(
+                    """
+                    INSERT INTO traffic_evidence_snapshots
+                    (id,source_traffic_id,captured_at,url,method,status,content_type,
+                     req_head,resp_head,req_hash,resp_hash,req_len,resp_len,
+                     created_at,rewritten,rewrite_rule_ids)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                    ON CONFLICT(id) DO NOTHING
+                    """,
+                    normalized.id,
+                    normalized.source_traffic_id,
+                    normalized.captured_at,
+                    normalized.url,
+                    normalized.method,
+                    normalized.status,
+                    normalized.content_type,
+                    request_head,
+                    response_head,
+                    normalized.req_hash,
+                    normalized.resp_hash,
+                    normalized.req_len,
+                    normalized.resp_len,
+                    normalized.created_at,
+                    normalized.rewritten,
+                    list(normalized.rewrite_rule_ids),
+                )
+                await connection.execute(
+                    "UPDATE traffic_evidence_snapshots SET unreferenced_at=NULL WHERE id=$1",
+                    normalized.id,
+                )
+                inserted = await connection.fetchval(
+                    """
+                    INSERT INTO finding_traffic_bindings
+                        (finding_id,snapshot_id,role,note,position)
+                    VALUES($1,$2,$3,$4,$5)
+                    ON CONFLICT(finding_id,snapshot_id) DO NOTHING
+                    RETURNING id
+                    """,
+                    finding_id,
+                    normalized.id,
+                    item.ref.role,
+                    item.ref.note,
+                    next_position,
+                )
+                if inserted is not None:
+                    changed = True
+                    next_position += 1
+                    added_explicit_proof = (
+                        added_explicit_proof
+                        or explicit_proof_traffic_role(item.ref.role)
+                    )
+
+            if not changed:
+                return False
+            await bump_finding_evidence_version_tx(connection, finding_id)
+            if added_explicit_proof:
+                node_id = await connection.fetchval(
+                    "SELECT node_id FROM findings WHERE id=$1",
+                    finding_id,
+                )
+                if node_id is not None:
+                    if goal_revalidator is None:
+                        raise GoalRevalidationRequired(
+                            "adding explicit proof requires transactional goal revalidation"
+                        )
+                    outcome = goal_revalidator(connection, int(node_id))
+                    if inspect.isawaitable(outcome):
+                        await outcome
+            return True
+
+    async def edit_binding(
+        self,
+        finding_id: int,
+        binding_id: int,
+        expected_version: int,
+        *,
+        role: str | None = None,
+        note: str | None = None,
+        remove: bool = False,
+        order: Sequence[int] | None = None,
+        goal_revalidator: Any = None,
+    ) -> None:
+        """Edit, remove or reorder bindings with optimistic concurrency."""
+        if isinstance(binding_id, bool) or not isinstance(binding_id, int) or binding_id <= 0:
+            raise ValueError("binding_id must be a positive integer")
+        if role is not None and not valid_traffic_role(role):
+            raise ValueError("invalid traffic role")
+        if note is not None and not isinstance(note, str):
+            raise TypeError("note must be a string or None")
+        if remove and (role is not None or note is not None or order is not None):
+            raise ValueError("remove cannot be combined with role, note or order")
+        if order is not None and (role is not None or note is not None or remove):
+            raise ValueError("order cannot be combined with a binding edit")
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            await lock_finding_evidence_tx(connection, finding_id, expected_version)
+            withdraws_proof = False
+
+            if order is not None:
+                rows = await connection.fetch(
+                    "SELECT id FROM finding_traffic_bindings "
+                    "WHERE finding_id=$1 ORDER BY position,id",
+                    finding_id,
+                )
+                existing = [
+                    int(_mapping_value(row, "id", 0))
+                    for row in rows
+                ]
+                requested = list(order)
+                if (
+                    len(requested) != len(existing)
+                    or len(set(requested)) != len(requested)
+                    or set(requested) != set(existing)
+                    or any(
+                        isinstance(value, bool)
+                        or not isinstance(value, int)
+                        or value <= 0
+                        for value in requested
+                    )
+                ):
+                    raise EvidenceVersionConflict(
+                        "traffic evidence order does not match current bindings"
+                    )
+                for position, current_id in enumerate(requested):
+                    await connection.execute(
+                        "UPDATE finding_traffic_bindings SET position=$1 "
+                        "WHERE finding_id=$2 AND id=$3",
+                        position,
+                        finding_id,
+                        current_id,
+                    )
+            else:
+                row = await connection.fetchrow(
+                    "SELECT role FROM finding_traffic_bindings "
+                    "WHERE finding_id=$1 AND id=$2",
+                    finding_id,
+                    binding_id,
+                )
+                if row is None:
+                    raise EvidenceBindingNotFoundError("traffic evidence does not exist")
+                old_role = str(_mapping_value(row, "role", "") or "")
+                withdraws_proof = (
+                    (remove and proof_bearing_traffic_role(old_role))
+                    or (
+                        role is not None
+                        and proof_selection_tier(old_role) != proof_selection_tier(role)
+                        and (
+                            proof_bearing_traffic_role(old_role)
+                            or explicit_proof_traffic_role(role)
+                        )
+                    )
+                )
+                if remove:
+                    changed = await connection.fetchval(
+                        "DELETE FROM finding_traffic_bindings "
+                        "WHERE finding_id=$1 AND id=$2 RETURNING id",
+                        finding_id,
+                        binding_id,
+                    )
+                else:
+                    changed = await connection.fetchval(
+                        """
+                        UPDATE finding_traffic_bindings
+                        SET role=COALESCE($3,role),note=COALESCE($4,note)
+                        WHERE finding_id=$1 AND id=$2
+                        RETURNING id
+                        """,
+                        finding_id,
+                        binding_id,
+                        role,
+                        note,
+                    )
+                if changed is None:
+                    raise EvidenceBindingNotFoundError("traffic evidence does not exist")
+
+            await bump_finding_evidence_version_tx(connection, finding_id)
+            if order is not None or not withdraws_proof:
+                return
+            node_id = await connection.fetchval(
+                "SELECT node_id FROM findings WHERE id=$1",
+                finding_id,
+            )
+            if node_id is None:
+                return
+            if goal_revalidator is None:
+                raise GoalRevalidationRequired(
+                    "withdrawing proof requires transactional goal revalidation"
+                )
+            outcome = goal_revalidator(connection, int(node_id))
+            if inspect.isawaitable(outcome):
+                await outcome
 
     async def get(self, finding_id: int) -> FindingTraffic:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
