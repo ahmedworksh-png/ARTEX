@@ -27,6 +27,11 @@ from artex.persistence.database import (
     SCHEMA_MIGRATION_LOCK_KEY,
 )
 from artex.persistence.secrets import SECRET_COLUMNS, initialize_secrets
+from artex.persistence.goal_revalidation import (
+    DecoyTrafficChecker,
+    TrafficExchangeNotFound,
+    reopen_goals_proved_by_node_tx,
+)
 from artex.persistence.traffic_locks import (
     ACTIVE_ARCHIVE_STATES,
     ARCHIVE_FAILED,
@@ -145,5 +150,8 @@ __all__ = [
     "bump_finding_evidence_version_tx",
     "lock_finding_evidence_tx",
     "lock_task_evidence_tx",
+    "DecoyTrafficChecker",
+    "TrafficExchangeNotFound",
+    "reopen_goals_proved_by_node_tx",
     "validate_migration_history",
 ]
