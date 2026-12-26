@@ -455,7 +455,7 @@ async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
     if not dsn:
         pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
     database = await Database.open(dsn, min_size=1, max_size=5)
-    await database.init_secrets(tmp_path / "secret-keys", environment={})
+    await database.init_secrets(tmp_path / "test-secret-keys", environment={"ARTEX_SECRET_KEY": (b"t" * 32).hex()})
     exploration_id = task_id = intent_id = finding_id = node_id = goal_id = stale_goal_id = asset_id = 0
     try:
         suffix = uuid.uuid4().hex[:12]
