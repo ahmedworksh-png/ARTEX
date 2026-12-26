@@ -468,7 +468,6 @@ async def assess_finding_verification(
             0,
             False,
         )
-    version = int(finding.evidence_version)
     traffic_store = database.finding_traffic_store()
     try:
         traffic = await traffic_store.get(finding_id)
@@ -480,6 +479,7 @@ async def assess_finding_verification(
             False,
         )
 
+    version = int(traffic.version)
     proofs = [
         binding for binding in traffic.bindings
         if binding.role in {"proof", "verification"}
@@ -558,7 +558,6 @@ __all__ = [
     "VerificationAssessment",
     "assess_bound_quotes",
     "assess_finding_verification",
-    "decode_evidence_body",
     "normalize_evidence_text",
     "read_bound_response",
     "short_verification_quote",
