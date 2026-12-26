@@ -645,6 +645,84 @@ class FindingTrafficStore:
             "body_files_deleted": len(removed),
         }
 
+    async def get_binding(
+        self,
+        finding_id: int,
+        binding_id: int,
+    ) -> FindingTrafficBinding:
+        """Resolve one binding under the evidence lock, then release the lock."""
+        if isinstance(binding_id, bool) or not isinstance(binding_id, int) or binding_id <= 0:
+            raise ValueError("binding_id must be a positive integer")
+        traffic = await self.get(finding_id)
+        for binding in traffic.bindings:
+            if binding.id == binding_id:
+                return binding
+        raise EvidenceBindingNotFoundError("traffic evidence does not exist")
+
+    async def open_binding_body(
+        self,
+        finding_id: int,
+        binding_id: int,
+        side: str,
+        blob_store: EvidenceBlobStore,
+    ) -> tuple[Any, int]:
+        """Open a verified body after releasing the DB evidence lock.
+
+        Metadata resolution is protected by the transaction advisory lock. The
+        blob is content-addressed and GC retains unreferenced bodies for the
+        grace period, so a slow download never holds the global evidence lock.
+        """
+        binding = await self.get_binding(finding_id, binding_id)
+        try:
+            return await asyncio.to_thread(
+                blob_store.open_body,
+                binding.snapshot,
+                side,
+            )
+        except (OSError, ValueError) as exc:
+            raise FindingTrafficError(f"open finding traffic body: {exc}") from exc
+
+    async def install_snapshots(
+        self,
+        snapshots: Sequence[TrafficEvidenceSnapshot],
+        source_store: EvidenceBlobStore,
+        destination_store: EvidenceBlobStore,
+        restore_metadata: Any,
+    ) -> Any:
+        """Install verified body blobs and restore metadata under one evidence lock.
+
+        restore_metadata(connection, snapshots) must insert snapshot/binding rows
+        using the already-open transaction. It must not acquire another evidence
+        advisory lock. If the callback fails, SQL rolls back and the copied blobs
+        remain unreferenced until the grace-period collector removes them.
+        """
+        if not callable(restore_metadata):
+            raise TypeError("restore_metadata must be callable")
+        items = tuple(snapshots)
+        seen: set[str] = set()
+        for snapshot in items:
+            if not isinstance(snapshot, TrafficEvidenceSnapshot):
+                raise TypeError("snapshots must contain TrafficEvidenceSnapshot values")
+            if traffic_snapshot_id(snapshot) != snapshot.id:
+                raise ValueError("archived evidence snapshot metadata hash mismatch")
+            if snapshot.id in seen:
+                raise ValueError("archive contains duplicate evidence snapshot IDs")
+            seen.add(snapshot.id)
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            if items:
+                await asyncio.to_thread(
+                    source_store.copy_snapshots,
+                    items,
+                    destination_store.root,
+                )
+            result = restore_metadata(connection, items)
+            return await result if inspect.isawaitable(result) else result
+
     async def get(self, finding_id: int) -> FindingTraffic:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
             raise ValueError("finding_id must be a positive integer")
