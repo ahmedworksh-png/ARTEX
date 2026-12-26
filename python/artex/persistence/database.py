@@ -195,6 +195,12 @@ class Database:
         from artex.persistence.findings import FindingStore
         return FindingStore(self)
 
+    def lesson_store(self) -> Any:
+        """Return task-scoped RSI lesson retrieval, rendering and usage logging."""
+        from artex.persistence.lesson_store import LessonStore
+
+        return LessonStore(self)
+
     def activity_outbox_store(self, exploration_id: int) -> Any:
         """Return the durable worker-activity replay queue for an exploration."""
         from artex.persistence.activity_outbox import ActivityOutboxStore
