@@ -176,7 +176,7 @@ def test_task_report_keeps_summary_safe_when_heading_name_is_sanitized():
         quality={},
     ))
     assert "[HIGH] Operator-confirmed issue" in rendered
-    assert "\\## Operator-confirmed issue" in rendered
+    assert "\\#\\# Operator-confirmed issue" in rendered
     assert "\n## Operator-confirmed issue\n" not in rendered
 
 
