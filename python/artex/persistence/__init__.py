@@ -27,6 +27,15 @@ from artex.persistence.database import (
     SCHEMA_MIGRATION_LOCK_KEY,
 )
 from artex.persistence.secrets import SECRET_COLUMNS, initialize_secrets
+from artex.persistence.traffic_evidence import (
+    FINDING_EVIDENCE_LOCK_KEY,
+    FindingTraffic,
+    FindingTrafficBinding,
+    FindingTrafficError,
+    FindingTrafficNotFound,
+    FindingTrafficStore,
+    TrafficEvidenceSnapshot,
+)
 from artex.persistence.exploration import (
     Constraint,
     Node,
@@ -103,5 +112,12 @@ __all__ = [
     "load_migrations",
     "SECRET_COLUMNS",
     "initialize_secrets",
+    "FINDING_EVIDENCE_LOCK_KEY",
+    "FindingTraffic",
+    "FindingTrafficBinding",
+    "FindingTrafficError",
+    "FindingTrafficNotFound",
+    "FindingTrafficStore",
+    "TrafficEvidenceSnapshot",
     "validate_migration_history",
 ]
