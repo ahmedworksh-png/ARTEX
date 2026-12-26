@@ -397,3 +397,144 @@ def test_verifier_does_not_echo_sensitive_header_contents_in_failures(tmp_path):
     rendered = repr(result.failures)
     assert "test-token" not in rendered
     assert "Authorization" not in rendered
+
+
+def test_multiple_bindings_and_grouped_layouts_remain_consistent(tmp_path):
+    path, _, _ = _bundle(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        original = [(name, archive.read(name)) for name in archive.namelist()]
+    additional = []
+    for name, data in original:
+        if name.startswith("evidence/7/11/"):
+            renamed = name.replace("evidence/7/11/", "evidence/7/12/")
+            if name.endswith("/manifest.json"):
+                manifest = json.loads(data)
+                manifest["id"] = "12"
+                manifest["position"] = 1
+                data = json.dumps(manifest, separators=(",", ":")).encode()
+            additional.append((renamed, data))
+    two_bindings = tmp_path / "two-bindings.zip"
+    with zipfile.ZipFile(two_bindings, "w") as archive:
+        for name, data in original:
+            archive.writestr(name, data)
+        for name, data in additional:
+            archive.writestr(name, data)
+
+    result = verify_file(two_bindings)
+    assert result.outcome == Outcome.PASS
+    assert result.bindings_checked == 2
+    assert result.bindings_consistent == 2
+
+    grouped = tmp_path / "grouped.zip"
+    with zipfile.ZipFile(two_bindings) as archive, zipfile.ZipFile(grouped, "w") as output:
+        for name in archive.namelist():
+            data = archive.read(name)
+            if name.startswith("evidence/"):
+                name = "asset_app_1/" + name
+            output.writestr(name, data)
+    grouped_result = verify_file(grouped)
+    assert grouped_result.outcome == Outcome.PASS
+    assert grouped_result.bindings_checked == 2
+    assert grouped_result.bindings_consistent == 2
+
+
+def test_manifest_accepts_go_null_semantics_for_optional_fields(tmp_path):
+    path, _, _ = _bundle(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        manifest = json.loads(archive.read("evidence/7/11/manifest.json"))
+        members = {name: archive.read(name) for name in archive.namelist()}
+    manifest["snapshot"]["rewritten"] = None
+    manifest["snapshot"]["rewrite_rule_ids"] = None
+    manifest["snapshot"]["created_at"] = None
+    members["evidence/7/11/manifest.json"] = json.dumps(manifest).encode()
+    target = tmp_path / "null-fields.zip"
+    with zipfile.ZipFile(target, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    result = verify_file(target)
+    assert result.outcome == Outcome.PASS
+    assert result.bindings_consistent == 1
+
+
+def test_manifest_requires_required_fields_and_valid_known_field_types(tmp_path):
+    path, _, _ = _bundle(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        original = {name: archive.read(name) for name in archive.namelist()}
+    manifest_name = "evidence/7/11/manifest.json"
+    manifest = json.loads(original[manifest_name])
+    cases = [
+        ("missing required hash", lambda obj: obj["snapshot"].pop("resp_hash")),
+        ("null required hash", lambda obj: obj["snapshot"].update(resp_hash=None)),
+        ("numeric hash", lambda obj: obj["snapshot"].update(req_hash=42)),
+        ("negative body length", lambda obj: obj["snapshot"].update(req_len=-1)),
+        ("numeric binding id", lambda obj: obj.update(id=11)),
+        ("snapshot is null", lambda obj: obj.update(snapshot=None)),
+        ("wrong time type", lambda obj: obj.update(created_at=123)),
+    ]
+    for index, (label, edit) in enumerate(cases):
+        changed = json.loads(json.dumps(manifest))
+        edit(changed)
+        members = dict(original)
+        members[manifest_name] = json.dumps(changed).encode()
+        target = tmp_path / f"manifest-type-{index}.zip"
+        with zipfile.ZipFile(target, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        result = verify_file(target)
+        assert result.outcome == Outcome.FAIL, label
+        assert any(f.check == "manifest-format" for f in result.failures), label
+
+
+def test_manifest_at_exact_json_depth_passes_and_one_more_fails(tmp_path):
+    path, _, _ = _bundle(tmp_path)
+    with zipfile.ZipFile(path) as archive:
+        original = {name: archive.read(name) for name in archive.namelist()}
+    manifest_name = "evidence/7/11/manifest.json"
+    original_manifest = original[manifest_name]
+    for depth, should_pass in ((10_000, True), (10_001, False)):
+        nested = b'{"extension":' + b"[" * (depth - 1) + b"0" + b"]" * (depth - 1) + b"," + original_manifest[1:]
+        members = dict(original)
+        members[manifest_name] = nested
+        target = tmp_path / f"depth-{depth}.zip"
+        with zipfile.ZipFile(target, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        result = verify_file(target)
+        if should_pass:
+            assert result.outcome == Outcome.PASS
+            assert result.bindings_consistent == 1
+        else:
+            assert result.outcome == Outcome.FAIL
+            assert any("JSON nesting limit" in failure.reason for failure in result.failures)
+
+
+def test_failure_list_is_bounded_and_reports_omitted_count(tmp_path):
+    path, _, _ = _bundle(tmp_path)
+    target = tmp_path / "many-failures.zip"
+    with zipfile.ZipFile(path) as original, zipfile.ZipFile(target, "w") as output:
+        for name in original.namelist():
+            output.writestr(name, original.read(name))
+        for binding_id in range(1, 126):
+            output.writestr(f"evidence/1/{binding_id}/unknown.txt", b"x")
+    result = verify_file(target)
+    assert result.outcome == Outcome.FAIL
+    assert len(result.failures) == 100
+    assert result.failures_omitted == 25
+
+
+def test_other_entry_corrupt_crc_is_reported_without_leaking_content(tmp_path):
+    raw = bytearray()
+    with zipfile.ZipFile(tmp_path / "stored.zip", "w") as archive:
+        info = zipfile.ZipInfo("report.md")
+        info.compress_type = zipfile.ZIP_STORED
+        archive.writestr(info, b"synthetic-secret-body")
+    data = bytearray((tmp_path / "stored.zip").read_bytes())
+    index = data.find(b"synthetic-secret-body")
+    assert index > 0
+    data[index] ^= 0x01
+    target = tmp_path / "bad-crc.zip"
+    target.write_bytes(data)
+    result = verify_file(target)
+    assert result.outcome == Outcome.FAIL
+    assert result.failures[0].check == "zip-entry"
+    assert "synthetic-secret-body" not in repr(result.failures)
