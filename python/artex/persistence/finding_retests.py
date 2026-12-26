@@ -282,7 +282,7 @@ class FindingRetestStore:
 
             active = await connection.fetchrow(
                 f"""
-                SELECT {_RETEST_COLUMNS}
+                SELECT {_RETEST_COLUMNS},snapshot
                 FROM finding_retests
                 WHERE finding_id=$1 AND status IN ('pending','running')
                 ORDER BY id DESC
@@ -292,7 +292,7 @@ class FindingRetestStore:
             )
             if active is not None:
                 return CreateFindingRetestResult(
-                    retest=_retest(active),
+                    retest=_retest(active, snapshot=_value(active, "snapshot")),
                     conversation=None,
                     created=False,
                 )
@@ -546,6 +546,27 @@ class FindingRetestStore:
             raise ValueError("retest conclusion is too long (summary ≤ 16KB, evidence ≤ 128KB)")
 
         async with self.database.acquire() as connection:
+            current = await connection.fetchrow(
+                """
+                SELECT status,snapshot
+                FROM finding_retests
+                WHERE conversation_id=$1
+                """,
+                conversation_id,
+            )
+            if current is None or str(_value(current, "status", "") or "") != "running":
+                raise RetestNotRunning(
+                    "this retest has ended or has not started; start a new retest from the finding details"
+                )
+            current_snapshot = _decode_json(_value(current, "snapshot", {}))
+            if (
+                isinstance(current_snapshot, dict)
+                and isinstance(current_snapshot.get("clean_room"), dict)
+                and verdict == "fixed"
+            ):
+                raise FindingRetestError(
+                    "a clean-room retest cannot record fixed; one failed attempt does not establish a fix"
+                )
             status = await connection.execute(
                 """
                 UPDATE finding_retests
