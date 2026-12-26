@@ -257,7 +257,7 @@ async def test_postgres_task_lesson_scope_render_and_usage(tmp_path):
     if not dsn:
         pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
     database = await Database.open(dsn, min_size=1, max_size=4)
-    exploration_id = task_id = 0
+    exploration_id = task_id = company_id = 0
     lesson_ids: list[int] = []
     try:
         suffix = uuid.uuid4().hex[:12]
@@ -266,6 +266,15 @@ async def test_postgres_task_lesson_scope_render_and_usage(tmp_path):
             "task lessons scope and rendering",
         )
         async with database.acquire() as connection:
+            company_id = int(await connection.fetchval(
+                """
+                INSERT INTO companies(name,nkey)
+                VALUES($1,$2)
+                RETURNING id
+                """,
+                f"Lesson Store Company {suffix}",
+                f"lesson-store-company-{suffix}",
+            ))
             task_id = int(await connection.fetchval(
                 """
                 INSERT INTO tasks(name,description,goal,exploration_id)
@@ -275,6 +284,14 @@ async def test_postgres_task_lesson_scope_render_and_usage(tmp_path):
                 f"lesson-store-task-{suffix}",
                 exploration_id,
             ))
+            await connection.execute(
+                """
+                INSERT INTO task_scope(task_id,kind,company_id,source,approved_by_operator)
+                VALUES($1,'company',$2,'manual',true)
+                """,
+                task_id,
+                company_id,
+            )
             for kind, cue, action in (
                 ("positive", "idor", "Confirmed IDOR ownership gap"),
                 ("negative", "xss", "Do not repeat the XSS report"),
@@ -282,14 +299,15 @@ async def test_postgres_task_lesson_scope_render_and_usage(tmp_path):
             ):
                 lesson_id = int(await connection.fetchval(
                     """
-                    INSERT INTO rsi_lessons(dedupe_key,kind,cue,action)
-                    VALUES($1,$2,$3,$4)
+                    INSERT INTO rsi_lessons(dedupe_key,kind,cue,action,company_id)
+                    VALUES($1,$2,$3,$4,$5)
                     RETURNING id
                     """,
                     f"lesson-store-{suffix}-{kind}",
                     kind,
                     cue,
                     action,
+                    company_id,
                 ))
                 lesson_ids.append(lesson_id)
                 await connection.execute(
@@ -348,6 +366,8 @@ async def test_postgres_task_lesson_scope_render_and_usage(tmp_path):
                 )
             if task_id:
                 await connection.execute("DELETE FROM tasks WHERE id=$1", task_id)
+            if company_id:
+                await connection.execute("DELETE FROM companies WHERE id=$1", company_id)
             if exploration_id:
                 await connection.execute(
                     "DELETE FROM explorations WHERE id=$1",
