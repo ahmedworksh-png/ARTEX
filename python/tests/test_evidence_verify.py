@@ -16,6 +16,7 @@ from artex.evidence.snapshot import traffic_snapshot_id
 from artex.evidence.verify import (
     Outcome,
     Pin,
+    MAX_ENTRIES_CEILING,
     VerifyLimits,
     parse_pin,
     verify_file,
@@ -96,8 +97,15 @@ def _bundle(tmp_path):
     return path, request, response
 
 
-def _rewrite_zip(source, destination, replace_entries=None, extra_entries=()):
+def _rewrite_zip(
+    source,
+    destination,
+    replace_entries=None,
+    extra_entries=(),
+    rename_entries=None,
+):
     replace_entries = replace_entries or {}
+    rename_entries = rename_entries or {}
     with zipfile.ZipFile(source, "r") as original, zipfile.ZipFile(
         destination, "w", compression=zipfile.ZIP_DEFLATED
     ) as output:
@@ -105,7 +113,8 @@ def _rewrite_zip(source, destination, replace_entries=None, extra_entries=()):
             data = replace_entries.get(info.filename)
             if data is None:
                 data = original.read(info.filename)
-            output.writestr(info, data)
+            name = rename_entries.get(info.filename, info.filename)
+            output.writestr(name, data)
         for name, data, attrs in extra_entries:
             info = zipfile.ZipInfo(name)
             if attrs is not None:
@@ -181,7 +190,10 @@ def test_rendered_header_and_body_tampering_are_detected(tmp_path):
     _rewrite_zip(
         path,
         target,
-        {"evidence/7/11/response.http": b"HTTP/1.1 200 OK\n\naltered"},
+        {
+            "evidence/7/11/response.http":
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\n\naltered"
+        },
     )
     result = verify_file(target)
     assert result.outcome == Outcome.FAIL
@@ -224,14 +236,12 @@ def test_snapshot_id_and_directory_ids_must_match(tmp_path):
     assert any(f.check == "snapshot-identity" for f in result.failures)
 
     moved = tmp_path / "moved.zip"
-    _rewrite_zip(
-        path,
-        moved,
-        {
-            name.replace("evidence/7/11/", "evidence/7/99/"): data
-            for name, data in zipfile.ZipFile(path).items()
-        },
-    )
+    with zipfile.ZipFile(path) as archive:
+        rename_entries = {
+            name: name.replace("evidence/7/11/", "evidence/7/99/")
+            for name in archive.namelist()
+        }
+    _rewrite_zip(path, moved, rename_entries=rename_entries)
     moved_result = verify_file(moved)
     assert moved_result.outcome == Outcome.FAIL
     assert any(f.check == "binding-id" for f in moved_result.failures)
