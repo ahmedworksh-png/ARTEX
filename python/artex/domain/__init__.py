@@ -10,6 +10,12 @@ from artex.domain.models import (
     Observation, OperationConstraint, ScopeEntry, ScopeKind, Task, TaskStatus,
 )
 from artex.domain.scope import ScopeDecision, ScopePolicy, normalize_target_host
+from artex.domain.traffic import (
+    DEFAULT_TRAFFIC_ROLE, TRAFFIC_ROLES, TrafficRef, TrafficReferenceError,
+    callback_path, callback_receipt, explicit_proof_traffic_role,
+    format_bigint_array, normalize_traffic_refs, proof_bearing_traffic_role,
+    proof_selection_tier, response_status, sorted_unique_int64, valid_traffic_role,
+)
 
 __all__ = [
     "Asset", "ConstraintEffect", "Finding", "FindingQuality", "FindingSeverity",
@@ -19,4 +25,8 @@ __all__ = [
     "normalize_severity", "resolve_finding_name", "severity_rank",
     "valid_finding_status", "valid_report_state", "valid_severity",
     "valid_verification_status", "normalize_target_host",
+    "DEFAULT_TRAFFIC_ROLE", "TRAFFIC_ROLES", "TrafficRef", "TrafficReferenceError",
+    "callback_path", "callback_receipt", "explicit_proof_traffic_role",
+    "format_bigint_array", "normalize_traffic_refs", "proof_bearing_traffic_role",
+    "proof_selection_tier", "response_status", "sorted_unique_int64", "valid_traffic_role",
 ]
