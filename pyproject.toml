@@ -10,7 +10,7 @@ readme = "python/README.md"
 requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [{ name = "ARTEX Python Migration Contributors" }]
-dependencies = ["httpx>=0.27,<1", "asyncpg>=0.29,<1", "markdown-it-py>=3,<5", "cryptography>=42,<47"]
+dependencies = ["httpx>=0.27,<1", "asyncpg>=0.29,<1", "markdown-it-py>=3,<5", "cryptography>=42,<47", "brotli>=1.1,<2"]
 
 [project.scripts]
 artex-verify-evidence = "artex.evidence.verify_cli:main"
