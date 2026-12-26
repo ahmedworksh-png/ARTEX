@@ -297,3 +297,58 @@ async def test_runner_fails_closed_when_source_finding_cannot_be_loaded():
     assert result.judgement.confirmed is False
     assert "finding could not be found" in result.judgement.detail
     assert database.retest_store.settlements[-1][1] is False
+
+
+def test_runner_requires_source_task_scope_adapter():
+    retest = FakeRetest()
+    database = FakeDatabase(retest, (_binding(),))
+    with pytest.raises(ValueError, match="scope_tools is required"):
+        CleanRoomRetestRunner(
+            database,
+            provider=object(),
+            tools=ToolRegistry(),
+            transcripts=object(),
+            blob_store=object(),
+            browser_mcp_name="playwright",
+        )
+
+
+@pytest.mark.asyncio
+async def test_runner_refuses_to_start_agent_when_finding_metadata_is_missing():
+    retest = FakeRetest()
+    database = FakeDatabase(retest, (_binding(),))
+
+    async def missing(_finding_id):
+        return None
+
+    database.get_finding = missing
+    sessions = []
+
+    def should_not_start(**kwargs):
+        sessions.append(kwargs)
+        raise AssertionError("agent must not start without source finding metadata")
+
+    runner = CleanRoomRetestRunner(
+        database,
+        provider=object(),
+        tools=ToolRegistry(),
+        transcripts=object(),
+        blob_store=object(),
+        browser_mcp_name="playwright",
+        traffic_enabled=False,
+        session_factory=should_not_start,
+        scope_tools=lambda tools, task_id, owner: tools,
+    )
+
+    result = await runner.run(51)
+
+    assert result.session_id == ""
+    assert result.terminal is not None
+    assert result.terminal.reason is TerminalReason.MODEL_ERROR
+    assert "finding could not be found" in str(result.terminal.error)
+    assert result.judgement is not None
+    assert not result.judgement.confirmed
+    assert sessions == []
+    assert database.retest_store.started == [72]
+    assert database.retest_store.finished[-1][1] == "failed"
+    assert database.retest_store.settlements[-1][1] is False
