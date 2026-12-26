@@ -411,6 +411,8 @@ async def test_record_finding_rejects_boolean_and_invalid_exploration_or_intent_
         {"exploration_id": -1},
         {"intent_id": True},
         {"intent_id": -1},
+        {"task_id": True},
+        {"task_id": -1},
     ):
         with pytest.raises(ValueError):
             await recorder.record(_input(**changes))
