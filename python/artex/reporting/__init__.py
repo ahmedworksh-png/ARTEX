@@ -15,6 +15,11 @@ from artex.reporting.exports import (
     sort_findings_for_export,
 )
 from artex.reporting.markdown import reindent_markdown_headings
+from artex.reporting.finding_markdown import (
+    finding_traffic_markdown,
+    findings_markdown,
+    single_finding_markdown,
+)
 from artex.reporting.task import (
     CoverageCompleteness,
     CoverageGap,
@@ -70,6 +75,9 @@ __all__ = [
     "MAX_FINDING_FILENAME_BASE_BYTES",
     "csv_cell",
     "finding_filename",
+    "finding_traffic_markdown",
+    "findings_markdown",
+    "single_finding_markdown",
     "finding_traffic_ids",
     "finding_title",
     "findings_csv",
