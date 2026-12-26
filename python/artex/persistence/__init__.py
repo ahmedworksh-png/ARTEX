@@ -13,6 +13,13 @@ from artex.persistence.better_proof import (
     qualifying_proof,
     repeats_proof,
 )
+from artex.persistence.finding_proof import (
+    FindingProofCheck,
+    FindingProofFence,
+    FindingProofVerificationError,
+    link_and_mark_goal_met,
+    verify_finding_proof_for_node,
+)
 from artex.persistence.findings import (
     FindingBatchResult,
     FindingFilter,
@@ -131,6 +138,11 @@ __all__ = [
     "FindingQuality",
     "FindingRecord",
     "FindingStore",
+    "FindingProofCheck",
+    "FindingProofFence",
+    "FindingProofVerificationError",
+    "link_and_mark_goal_met",
+    "verify_finding_proof_for_node",
     "FindingTaskOwnershipError",
     "append_finding_counterevidence_for_task",
     "FindingRecorder",
