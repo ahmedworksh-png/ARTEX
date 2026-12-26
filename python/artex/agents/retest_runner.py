@@ -57,6 +57,7 @@ class CleanRoomRetestRunner:
         options: HarnessOptions | None = None,
         approval: ApprovalCallback | None = None,
         replay_probe: ReplayProbe | None = None,
+        replay_store: Any = None,
         traffic_enabled: bool = False,
         on_event: EventCallback | None = None,
         session_factory: SessionFactory | None = None,
@@ -78,7 +79,15 @@ class CleanRoomRetestRunner:
         self.registry = registry or CleanRoomSessionRegistry()
         self.options = options or HarnessOptions(untrusted_output_boundary=True)
         self.approval = approval
-        self.replay_probe = replay_probe
+        if replay_probe is not None:
+            self.replay_probe = replay_probe
+        elif replay_store is not None:
+            probe = getattr(replay_store, "probe", None)
+            if not callable(probe):
+                raise TypeError("replay_store must expose an async probe method")
+            self.replay_probe = probe
+        else:
+            self.replay_probe = None
         self.traffic_enabled = bool(traffic_enabled)
         self.on_event = on_event
         self.session_factory = session_factory or PersistentAgentSession.create
