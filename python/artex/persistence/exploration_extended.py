@@ -35,6 +35,7 @@ from artex.persistence.exploration import (
     _NODE_COLUMNS,
     _affected_rows,
     _node_from_row,
+    _json_object,
 )
 
 
