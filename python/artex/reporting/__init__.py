@@ -14,6 +14,7 @@ from artex.reporting.exports import (
     findings_csv,
     sort_findings_for_export,
 )
+from artex.reporting.markdown import reindent_markdown_headings
 from artex.reporting.quality import (
     HEADING_NAME_MAX_RUNES,
     REPORT_MAX_REPORT_BYTES,
@@ -42,6 +43,7 @@ __all__ = [
     "cwe_source_info",
     "known_cwe_count",
     "ClaimViolation",
+    "reindent_markdown_headings",
     "require_supported_claims",
     "unsupported_claim",
     "CSV_HEADERS",
