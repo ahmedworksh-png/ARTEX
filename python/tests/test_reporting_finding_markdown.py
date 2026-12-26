@@ -95,7 +95,7 @@ def test_single_finding_markdown_contains_quality_metadata_and_body():
     assert "**Counterevidence**:" in rendered
     assert "## Evidence" in rendered
     assert "## Detailed Report\n\n## Overview" in rendered
-    assert "### Fix" in rendered
+    assert "## Fix" in rendered
 
 
 def test_combined_findings_markdown_orders_and_separates_severity_and_verification():
