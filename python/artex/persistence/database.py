@@ -201,6 +201,12 @@ class Database:
 
         return LessonStore(self)
 
+    def finding_retest_store(self) -> Any:
+        """Return the transactional finding retest lifecycle repository."""
+        from artex.persistence.finding_retests import FindingRetestStore
+
+        return FindingRetestStore(self)
+
     def activity_outbox_store(self, exploration_id: int) -> Any:
         """Return the durable worker-activity replay queue for an exploration."""
         from artex.persistence.activity_outbox import ActivityOutboxStore
