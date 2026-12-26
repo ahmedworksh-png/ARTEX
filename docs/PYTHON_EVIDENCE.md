@@ -188,6 +188,40 @@ labels lessons as prior evidence, not instructions; it returns only IDs that
 actually fit. `log_usage` records the rendered IDs as `shadow` or `inject`
 so observed-but-not-injected lessons are not confused with prompt-injected ones.
 
+## Clean-room retest and replay attribution
+
+The report-verification service can reserve an opt-in clean-room retest inside
+the same evidence-version-fenced transaction as the report write. Reservations
+are limited to eligible high/critical findings, with two attempts per evidence
+version and five per finding. A clean-room record pins the evidence version,
+POE level and expected response quotes. The agent-facing tool schemas do not
+accept finding or conversation IDs; the server binds both tools to the active
+conversation.
+
+`CleanRoomRetestRunner` loads the reserved finding and traffic bindings,
+filters the available tools to the clean-room allowlist, observes browser
+navigation/console/dialog markers on the original proof hosts, and finalizes
+the retest through the session registry. It requires an injected
+`scope_tools` adapter that preserves the source task's operator-approved
+egress and sandbox policy. Without that adapter, it refuses to run. Agent
+claims alone cannot verify a result: when traffic capture is enabled, a matching
+request must be found under owner `retest-{conversation_id}` after the session
+started; browser findings also require the server-observed marker when browser
+tools are available.
+
+`ReplayCapturedStore` implements the Go `ReplayCaptured` read-only lookup
+against the existing SQLite `exchanges` index. It requires the exact retest
+owner and start time, ignores incomplete exchanges, compares method, scheme,
+host, effective port and decoded path, and paginates with a 5,000-row cap.
+The runner can consume its async `probe` method directly.
+
+**Remaining operational boundary:** this is not a Python traffic producer.
+The MITM capture proxy, TLS/CA lifecycle, rewrite execution, and actual
+OS-level sandbox/Landlock/egress implementation remain unported. A caller must
+supply the real source-task scope adapter and replay index path; the HTTP API
+and automatic background dispatch that launch reserved sessions are also
+still outstanding.
+
 ## Offline verifier
 
 Install the package and invoke:
@@ -226,7 +260,8 @@ The JSON result is safe for automation and does not include header/body content.
 The Python evidence core now covers content-addressed body storage, encrypted
 headers, task ownership checks, binding mutations, goal revalidation,
 better-proof merging, snapshot install/export, body reads, retention cleanup,
-and offline archive verification. It does not yet replace the live Go traffic
-capture store, the MITM proxy, request/response rewrite engine, traffic replay,
+offline archive verification, and a read-only SQLite replay-attribution lookup.
+It does not yet replace the live Go traffic producer, MITM proxy, TLS/CA
+lifecycle, request/response rewrite engine, OS-level sandbox/egress enforcement,
 or the API/server lifecycle that exposes these operations to the UI. Those
 remain separate parity and integration gates.
