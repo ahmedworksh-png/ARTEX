@@ -52,8 +52,16 @@ jobs:
           assert 'artex/persistence/sql/schema.sql' in names
           migrations = [name for name in names if name.startswith('artex/persistence/sql/migrations/') and name.endswith('.sql')]
           assert len(migrations) == 49, len(migrations)
-          assert 'artex/knowledge/data/cwe.json' in names
-          assert 'artex/knowledge/NOTICE' in names
-          assert 'artex/knowledge/licenses/CWE-TERMS.txt' in names
-          print(f'wheel contains schema.sql, {len(migrations)} SQL migrations and the MITRE CWE pack')
+          for asset in (
+              'artex/knowledge/data/attack.json',
+              'artex/knowledge/data/cwe.json',
+              'artex/knowledge/data/wstg.json',
+              'artex/knowledge/data/sources.json',
+              'artex/knowledge/NOTICE',
+              'artex/knowledge/licenses/ATTACK-LICENSE.txt',
+              'artex/knowledge/licenses/WSTG-LICENSE.txt',
+              'artex/knowledge/licenses/CWE-TERMS.txt',
+          ):
+              assert asset in names, asset
+          print(f'wheel contains schema.sql, {len(migrations)} SQL migrations and all embedded knowledge assets')
           PYCODE
