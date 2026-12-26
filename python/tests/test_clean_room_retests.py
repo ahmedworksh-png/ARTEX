@@ -399,6 +399,9 @@ async def test_clean_room_context_exposes_only_bounded_proof_exchanges_and_quote
 
     assert result is not None
     assert result["clean_room"] is True
+    assert "negative_control" in result["rules"]
+    assert "fixed is not accepted here" in result["rules"]
+    assert "finding, its report and its severity are withheld" in result["rules"]
     assert result["expected"] == {"response_contains": ["victim invoice ID 99"]}
     assert "constraints" in result
     assert len(result["exchanges"]) == 3
