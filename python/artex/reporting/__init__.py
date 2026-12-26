@@ -15,6 +15,17 @@ from artex.reporting.exports import (
     sort_findings_for_export,
 )
 from artex.reporting.markdown import reindent_markdown_headings
+from artex.reporting.task import (
+    CoverageCompleteness,
+    CoverageGap,
+    CoverageLedger,
+    CoverageResidual,
+    FrontierCell,
+    ResidualCell,
+    TaskFindingNode,
+    TaskReportInput,
+    task_report_markdown,
+)
 from artex.reporting.quality import (
     HEADING_NAME_MAX_RUNES,
     REPORT_MAX_REPORT_BYTES,
@@ -40,6 +51,15 @@ from artex.reporting.quality import (
 
 __all__ = [
     "canonical_cwe",
+    "CoverageCompleteness",
+    "CoverageGap",
+    "CoverageLedger",
+    "CoverageResidual",
+    "FrontierCell",
+    "ResidualCell",
+    "TaskFindingNode",
+    "TaskReportInput",
+    "task_report_markdown",
     "cwe_source_info",
     "known_cwe_count",
     "ClaimViolation",
