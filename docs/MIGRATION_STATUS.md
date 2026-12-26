@@ -32,12 +32,17 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 21. `12e6f459` — typed finding workflow rules: separate triage/report/verification states, severity normalization, name derivation, POE bounds and report staleness.
 22. `ef5380a1` — initial async PostgreSQL FindingStore: insert/read, verification state, report evidence version, report-stage batch writes and transactional node-payload mirroring.
 23. `e0d1d9d0` — correct the JSONB integration assertion to support asyncpg's decoded and text forms.
+24. `ed21f64d` — parameterized Finding list filters, literal wildcard search and stable pagination.
+25. `5ee2683b` — live finding groups by task with severity counts and independent paged totals.
+26. `9ced6a9d` — live dashboard Finding statistics in one repeatable-read, read-only PostgreSQL snapshot.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51937195115` for `e0d1d9d0` completed successfully: 179 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
+- GitHub Actions run `51938002900` for `9ced6a9d` completed successfully: 185 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
+- GitHub Actions run `51937839767` for `5ee2683b` completed successfully: 185 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
+- GitHub Actions run `51937679593` for `ed21f64d` completed successfully.
 - GitHub Actions run `51934739317` for `12e6f459` completed successfully.
 - Ruff and mypy remain configured but have not been run as part of CI.
 - Python bytecode compilation passed.
@@ -50,11 +55,11 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. An initial `FindingStore` now handles finding insert/detail reads, verification, report-version stamping, report-stage batch transitions and atomic node-payload mirrors; list filters are being added, while triage side effects, deletion/evidence locks, asset/company scopes, reports/traffic binding lifecycle, retests and exports remain unported.
+- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. An initial `FindingStore` now handles finding insert/detail reads, verification, report-version stamping, report-stage batch transitions, atomic node-payload mirrors, parameterized list filters/search/pagination, task-group aggregates and live dashboard statistics. Asset/company scoping, archived aggregates, triage side effects, deletion/evidence locks, report rendering/exports, traffic binding lifecycle and retests remain unported.
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, reports, integrations, deployment and end-to-end parity. Configuration functions are not yet wired through the API/server or deployment lifecycle.
+- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; Markdown AST heading reindentation and unsupported-claim scanning remain unported. Configuration functions are not yet wired through the API/server or deployment lifecycle.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 
