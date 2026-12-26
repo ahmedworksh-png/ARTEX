@@ -40,6 +40,12 @@ from artex.persistence.findings import (
     FindingStore,
 )
 
+from artex.persistence.lesson_store import (
+    LessonRecord,
+    LessonStore,
+    RenderedLessons,
+    render_lessons,
+)
 from artex.persistence.lessons import (
     LESSON_ACTION_MAX,
     LESSON_CUE_MAX,
@@ -155,6 +161,10 @@ __all__ = [
     "FindingStore",
     "GOAL_INVALIDATING_FINDING_STATUSES",
     "NOTIFY_EVENT_FINDING_STATUS_CHANGED",
+    "LessonRecord",
+    "LessonStore",
+    "RenderedLessons",
+    "render_lessons",
     "LESSON_ACTION_MAX",
     "LESSON_CUE_MAX",
     "LESSON_DETAIL_MAX",
