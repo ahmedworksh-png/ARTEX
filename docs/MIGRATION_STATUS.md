@@ -22,7 +22,7 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 The migration workspace was tested with Python 3.13.5:
 
 - 75 tests passed locally after configuration, DSN, assessment-identity and redaction tests were added.
-- Python bytecode compilation passed.
+- Python bytecode compilation passed.\n- GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
 ## Important limitations

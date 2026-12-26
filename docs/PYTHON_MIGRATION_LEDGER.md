@@ -114,7 +114,7 @@ and parity tests, not merely copied as filenames.
 
 ## Latest validation
 
-The local Python workspace currently passes 75 tests and bytecode compilation on Python 3.13.5 with httpx 0.28.1. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy are configured as development dependencies but were not installed or run in this environment.
+The local Python workspace passes 75 tests and bytecode compilation on Python 3.13.5 with httpx 0.28.1. GitHub Actions run `51927728351` for commit `ec114923` also completed successfully on Ubuntu. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy are configured as development dependencies but were not installed or run in this environment.
 
 ## Required migration gates
 
