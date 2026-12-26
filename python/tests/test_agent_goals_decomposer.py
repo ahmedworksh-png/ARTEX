@@ -591,7 +591,11 @@ class TaskLookupDatabase:
 
 def test_for_task_binds_the_persisted_exploration_and_optional_guard():
     store = FakeExploration()
-    database = TaskLookupDatabase({"exploration_id": 81}, store)
+    database = TaskLookupDatabase({
+        "exploration_id": 81,
+        "goal": "Verify the named API behavior",
+        "description": "Only use task-local recorded evidence.",
+    }, store)
     provider = ScriptedProvider([
         tool_turn(("c1", "set_goals", {"text": "Verify the named API behavior"})),
         text_turn("Task goal recorded."),
@@ -603,11 +607,15 @@ def test_for_task_binds_the_persisted_exploration_and_optional_guard():
         41,
         verification_guidance="Use only recorded tool output.",
     ))
-    result = run(decomposer.decompose("Verify the named API behavior."))
+    result = run(decomposer.decompose_task())
 
     assert result.goals[0].text == "Verify the named API behavior"
     assert decomposer.task_id == 41
     assert decomposer.exploration is store
+    assert provider.requests[0].messages[0].text().startswith(
+        "Task goal:\nVerify the named API behavior"
+    )
+    assert "Only use task-local recorded evidence." in provider.requests[0].messages[0].text()
     assert database.connection.calls == [(
         database.connection.calls[0][0],
         (41,),
@@ -623,3 +631,78 @@ def test_for_task_refuses_deleted_or_archived_or_missing_task():
 
     with pytest.raises(ValueError, match="positive integer"):
         run(GoalsDecomposer.for_task(ScriptedProvider([]), database, 0))
+
+
+def test_for_task_automatically_binds_task_scope_store_when_guard_is_supplied():
+    store = FakeExploration()
+    calls = []
+
+    class FakeTaskScopeStore:
+        async def add_agent_scope(self, task_id, kind, value, reason):
+            calls.append((task_id, kind, value, reason))
+            return {
+                "kind": kind,
+                "value": value,
+                "source": "agent",
+                "approved_by_operator": False,
+            }
+
+    class DatabaseWithScope(TaskLookupDatabase):
+        def task_scope_store(self):
+            return FakeTaskScopeStore()
+
+    database = DatabaseWithScope({
+        "exploration_id": 81,
+        "goal": "Verify https://app.example.test/login.",
+        "description": "The operator named the app subdomain.",
+    }, store)
+    provider = ScriptedProvider([
+        tool_turn(
+            (
+                "s1",
+                "add_task_scope",
+                {
+                    "kind": "subdomain",
+                    "value": "app.example.test",
+                    "reason": "The task description explicitly named this subdomain.",
+                },
+            ),
+            ("g1", "set_goals", {"text": "Verify login access control"}),
+        ),
+        text_turn("The task goal and coverage scope were recorded."),
+    ])
+
+    decomposer = run(GoalsDecomposer.for_task(
+        provider,
+        database,
+        41,
+        scope_guard=lambda task_id, value: (
+            "platform endpoint is not a target" if value == "platform.local" else None
+        ),
+    ))
+    result = run(decomposer.decompose_task())
+
+    assert result.goals[0].text == "Verify login access control"
+    assert calls == [(
+        41,
+        "subdomain",
+        "app.example.test",
+        "The task description explicitly named this subdomain.",
+    )]
+
+
+def test_for_task_requires_a_scope_guard_before_auto_wiring_scope_store():
+    database = TaskLookupDatabase({
+        "exploration_id": 81,
+        "goal": "Verify the endpoint",
+        "description": "",
+    }, FakeExploration())
+    database.task_scope_store = lambda: object()
+
+    with pytest.raises(ValueError, match="scope_guard"):
+        run(GoalsDecomposer.for_task(
+            ScriptedProvider([]),
+            database,
+            41,
+            scope_writer=lambda *_args: None,
+        ))
