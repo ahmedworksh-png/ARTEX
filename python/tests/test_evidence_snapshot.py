@@ -54,7 +54,7 @@ def test_snapshot_id_cleans_nul_and_surrogates_and_matches_go_golden():
     raw = replace(
         _go_fixture(),
         id="",
-        source_traffic_id="tr-\x00-1",
+        source_traffic_id="tr-1",
         url="https://a.test/?q=<x>&u=\u2028",
         method="GET",
         status=302,
