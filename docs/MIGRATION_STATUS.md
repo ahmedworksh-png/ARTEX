@@ -63,23 +63,26 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 52. `46e7c7d8` / `77048554` — evidence-version-fenced POE report writes, report claim checks, automatic opt-in clean-room reservation, immutable evidence-version/POE/quote snapshots, and transactional notification/lesson effects.
 53. `8cfa288a` / `3b2ded92` / `f2c32274` — clean-room agent session runner, strict tool allowlist, conversation-bound retest tools, browser marker observation, replay-based server judgement, and mandatory source-task scope adapter.
 54. `8a6b87a0` / `e8a86322` / `76e5bcf3` / `9026c644` — read-only SQLite `ReplayCapturedStore` port with owner/time/method/origin/path matching, default-port normalization, decoded paths, and bounded keyset pagination; runner integration tests cover session replay attribution.
+55. `GoalGate` and task-local fact provenance — capability/root goal protection, negative-result detection, human/tool-result provenance, OOB/target-response exclusion, quote-to-activity checks and strict evidence-line limits (`python/artex/domain/goal_gate.py`, `provenance.py`, `exploration_extended.py`).
+56. `GoalProofService` and `prove_goal` ToolRegistry adapter — local goal/evidence resolution, waiver refusal, observed-confidence/provenance requirements, finding proof traffic and evidence-version fencing, plus atomic proves-edge/goal-state writes (`python/artex/agents/goal_proof.py`, `goal_tools.py`).
+57. Structured `GoalsDecomposer` — goal/constraint tools, one strict retry for missing structured goals, streaming and complete-provider modes, persisted-task binding via `for_task()`/`decompose_task()`, and optional scope registration only when a runtime guard is injected (`python/artex/agents/goals.py`, `harness.py`). This is the decomposition slice, not the full ARTEX Planner/Goals runtime.
+58. Coverage-only `TaskScopeStore` — root/subdomain/exact-host, IP/CIDR, company, ICP, keyword and Android package normalization; declared-scope expansion and duplicate handling; agent rows remain unapproved and do not grant egress. `add_task_scope` is exposed only with an explicit guard (`python/artex/persistence/task_scope.py`, `test_persistence_task_scope.py`).
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.18:
 
-- GitHub Actions run `51962123413` for commit `9026c644599b` completed successfully: **700 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with `schema.sql`, all 49 SQL migrations and embedded knowledge assets.
-- Run `51961873790` (commit `e8a86322ab53`) passed 691 tests with the same compile/package/PostgreSQL checks.
-- Run `51961693468` (commit `f2c32274350f`) passed 691 tests, including runner scope-adapter and fail-closed metadata checks.
-- Earlier successful report/clean-room baseline `51961347935` (commit `77048554f1f9`) passed 686 tests.
+- GitHub Actions run `51969316679` for commit `6a29f2ba2be6` completed successfully: **909 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with `schema.sql`, all 49 SQL migrations and embedded knowledge assets.
+- Run `51969155957` for commit `44f70dd7f39a` passed 907 tests with the same compile/package/PostgreSQL checks.
+- Run `51968596512` for commit `74848801a105` passed 903 tests, including coverage-only task-scope storage.
+- Earlier successful baseline `51967940689` for commit `967e24f...` covered goal decomposition and non-streaming provider execution.
 - Ruff and mypy remain configured but have not been run as part of CI.
-
 ## Important limitations
 
 This is a migration foundation, not an operational ARTEX replacement. The following remain unported:
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
-- ARTEX Planner, Worker, Goals and MainAgent implementations.
+- Full ARTEX Planner, Worker, Goals orchestration and MainAgent implementations. Initial `GoalsDecomposer`, `GoalProofService` and `prove_goal` ToolRegistry APIs now exist, but scheduling, worker claiming/execution, task-wide goal orchestration and MainAgent lifecycle parity remain unported.
 - Most domain-level PostgreSQL repository/store parity and Go DB methods remain. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. `FindingStore` now includes create/detail, verification, version-fenced report writes, stage transitions, status triage, goal revalidation, task-scoped bulk status changes, list/search/groups/dashboard, retest persistence, and deterministic RSI lesson extraction/selection/usage. Evidence-lock-aware finding deletion, asset/company filters/tree, archived aggregates and remaining DB methods are still incomplete.
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Live MITM capture/recording proxy, request/response rewrite execution and archive runtime. A read-only SQLite `ReplayCapturedStore` is now ported for attribution against an existing Go traffic index; it does not replace capture or the proxy.
