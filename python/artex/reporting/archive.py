@@ -28,7 +28,16 @@ def _json_value(value: Any) -> Any:
     if dataclasses.is_dataclass(value):
         return _json_value(dataclasses.asdict(value))
     if isinstance(value, Mapping):
-        return {str(key): _json_value(item) for key, item in value.items()}
+        return {
+            str(key): (
+                str(item) if str(key) in {"id", "finding_id"}
+                and isinstance(item, int) and not isinstance(item, bool)
+                else _json_value(item)
+            )
+            for key, item in value.items()
+        }
+    if hasattr(value, "__dict__"):
+        return _json_value(vars(value))
     if isinstance(value, (tuple, list)):
         return [_json_value(item) for item in value]
     if isinstance(value, (datetime, date)):
