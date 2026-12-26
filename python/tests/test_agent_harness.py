@@ -3,7 +3,16 @@ import asyncio
 from artex.agents.events import EventKind, TerminalReason
 from artex.agents.harness import AgentSession, HarnessOptions
 from artex.authorization.permission import PermissionMode
-from artex.llm.models import StreamEvent, StreamEventType, Usage
+from artex.llm.models import (
+    BlockType,
+    ContentBlock,
+    Message,
+    MessageRole,
+    ProviderCompletion,
+    StreamEvent,
+    StreamEventType,
+    Usage,
+)
 from artex.tools.contracts import BuiltTool, ToolRegistry, ToolResult, ToolSpec
 
 
@@ -203,3 +212,112 @@ def test_max_duration_interrupts_a_stalled_provider():
 
 async def collect(stream):
     return [event async for event in stream]
+
+
+def test_non_streaming_provider_completion_runs_the_same_tool_loop_and_usage():
+    class CompleteProvider:
+        def __init__(self):
+            self.calls = 0
+            self.requests = []
+
+        async def stream(self, _request):
+            raise AssertionError("stream() must not be called in non-streaming mode")
+            yield
+
+        async def complete(self, request):
+            self.requests.append(request)
+            self.calls += 1
+            if self.calls == 1:
+                return ProviderCompletion(
+                    message=Message(
+                        role=MessageRole.ASSISTANT,
+                        content=(
+                            ContentBlock.text_block("Preparing the write."),
+                            ContentBlock(
+                                type=BlockType.TOOL_USE,
+                                id="complete-1",
+                                name="Write",
+                                input={"path": "out.txt"},
+                            ),
+                        ),
+                    ),
+                    stop_reason="tool_use",
+                    usage=Usage(input_tokens=7, output_tokens=3),
+                )
+            return ProviderCompletion(
+                message=Message(
+                    role=MessageRole.ASSISTANT,
+                    content=(ContentBlock.text_block("Write completed."),),
+                ),
+                stop_reason="end_turn",
+                usage=Usage(input_tokens=2, output_tokens=2),
+            )
+
+    async def run():
+        seen = []
+
+        def write(value, _context):
+            seen.append(value)
+            return ToolResult.text("saved")
+
+        tool = BuiltTool(ToolSpec(
+            name="Write",
+            description="write a file",
+            schema={
+                "type": "object",
+                "required": ["path"],
+                "properties": {"path": {"type": "string"}},
+            },
+            run=write,
+            read_only=lambda _value: False,
+            concurrency_safe=lambda _value: False,
+        ))
+        provider = CompleteProvider()
+        events = await collect(
+            AgentSession(
+                provider,
+                ToolRegistry([tool]),
+                HarnessOptions(non_streaming=True, permission_mode=PermissionMode.BYPASS),
+            ).prompt("write a file")
+        )
+
+        assert seen == [{"path": "out.txt"}]
+        assert provider.calls == 2
+        assert provider.requests[1].messages[-1].content[0].tool_use_id == "complete-1"
+        assert provider.requests[1].messages[-1].content[0].content[0].text == "saved"
+        assert [event.text for event in events if event.kind is EventKind.TEXT] == [
+            "Preparing the write.",
+            "Write completed.",
+        ]
+        assert any(event.kind is EventKind.TOOL_USE for event in events)
+        assert any(event.kind is EventKind.TOOL_RESULT for event in events)
+        assert events[-1].terminal.reason is TerminalReason.COMPLETED
+        assert events[-1].terminal.usage == Usage(input_tokens=9, output_tokens=5)
+
+    asyncio.run(run())
+
+
+def test_non_streaming_provider_respects_max_duration():
+    class StallingCompleteProvider:
+        async def stream(self, _request):
+            raise AssertionError("stream() must not be called")
+            yield
+
+        async def complete(self, _request):
+            await asyncio.sleep(0.2)
+            return ProviderCompletion(
+                message=Message.user_text("late"),
+                stop_reason="end_turn",
+            )
+
+    async def run():
+        events = await collect(
+            AgentSession(
+                StallingCompleteProvider(),
+                ToolRegistry(),
+                HarnessOptions(non_streaming=True, max_duration_seconds=0.02),
+            ).prompt("wait")
+        )
+        assert events[-1].terminal.reason is TerminalReason.TIMEOUT
+
+    asyncio.run(run())
