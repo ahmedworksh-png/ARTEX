@@ -5,6 +5,7 @@ from dataclasses import dataclass, fields, is_dataclass
 import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from artex.evidence.store import EvidenceBlobStore
@@ -144,7 +145,7 @@ def _enriched_finding(
     finding: Any,
     traffic: FindingTraffic,
     report: str,
-) -> dict[str, Any]:
+) -> Any:
     payload = _finding_payload(finding)
     payload.update(
         traffic_bindings=traffic.bindings,
@@ -153,7 +154,7 @@ def _enriched_finding(
         report_evidence_version=traffic.report_version,
         report=report,
     )
-    return payload
+    return SimpleNamespace(**payload)
 
 
 class FindingTrafficStore:
@@ -245,7 +246,7 @@ class FindingTrafficStore:
         destination: str,
         *,
         copy_bodies: bool = True,
-    ) -> tuple[dict[str, Any], ...]:
+    ) -> tuple[Any, ...]:
         """Freeze finding metadata and optionally copy body blobs under evidence lock.
 
         The database evidence transaction and the filesystem copy intentionally
