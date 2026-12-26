@@ -194,6 +194,24 @@ def _enriched_finding(
     return SimpleNamespace(**payload)
 
 
+async def _revalidate_goals(
+    connection: Any,
+    node_id: int,
+    database: Any,
+    override: Any = None,
+) -> None:
+    """Run goal revalidation in the binding mutation's current transaction."""
+    if override is not None:
+        result = override(connection, node_id)
+        if inspect.isawaitable(result):
+            await result
+        return
+    from artex.persistence.goal_revalidation import reopen_goals_proved_by_node_tx
+
+    checker = database.decoy_traffic_checker() if hasattr(database, "decoy_traffic_checker") else None
+    await reopen_goals_proved_by_node_tx(connection, node_id, checker)
+
+
 class FindingTrafficStore:
     """Read finding traffic metadata using ARTEX's evidence advisory transaction lock."""
 
@@ -326,13 +344,12 @@ class FindingTrafficStore:
                     finding_id,
                 )
                 if node_id is not None:
-                    if goal_revalidator is None:
-                        raise GoalRevalidationRequired(
-                            "adding explicit proof requires transactional goal revalidation"
-                        )
-                    outcome = goal_revalidator(connection, int(node_id))
-                    if inspect.isawaitable(outcome):
-                        await outcome
+                    await _revalidate_goals(
+                        connection,
+                        int(node_id),
+                        self.database,
+                        goal_revalidator,
+                    )
             return True
 
     async def edit_binding(
@@ -457,13 +474,12 @@ class FindingTrafficStore:
             )
             if node_id is None:
                 return
-            if goal_revalidator is None:
-                raise GoalRevalidationRequired(
-                    "withdrawing proof requires transactional goal revalidation"
-                )
-            outcome = goal_revalidator(connection, int(node_id))
-            if inspect.isawaitable(outcome):
-                await outcome
+            await _revalidate_goals(
+                connection,
+                int(node_id),
+                self.database,
+                goal_revalidator,
+            )
 
     async def get(self, finding_id: int) -> FindingTraffic:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
