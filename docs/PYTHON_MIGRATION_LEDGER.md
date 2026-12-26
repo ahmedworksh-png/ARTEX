@@ -93,6 +93,10 @@ and parity tests, not merely copied as filenames.
 | Typed domain records | Foundation added; schema parity incomplete | python/artex/domain/models.py |
 | Conservative scope policy | Initial primitive only; NOT full network authorization parity | python/artex/domain/scope.py, tests |
 | Execution budget ledger | Initial primitive only; integration parity incomplete | python/artex/runtime/budget.py, tests |
+| Transcript persistence | Initial JSONL store, UUID parent chains, sidechains and resume writer; only in-process append locking is claimed | python/artex/transcripts/store.py, 8 tests |
+| LLM model contracts | Message/content/usage/tool schema/stream event data types ported; provider wire adapters not started | python/artex/llm/models.py, tests |
+| Permission evaluator | Initial four-stage evaluator with deny priority and async-compatible approval callback | python/artex/authorization/permission.py, tests |
+| Tool contracts and schema gate | Initial registry, fail-closed defaults and supported JSON-schema subset | python/artex/tools, tests |
 | Norma Python replacement | Not started | Must be completed before agent runtime parity |
 | Planner / Worker / Goals / MainAgent | Not started | Go source audited; no parity yet |
 | PostgreSQL stores and migrations | Not started | Schema and Go stores not yet translated |
@@ -103,7 +107,7 @@ and parity tests, not merely copied as filenames.
 | Frontend compatibility | Not started | Existing Next.js contract must remain stable |
 | End-to-end parity | Not started | No parity claim is made |
 
-## Required migration gates
+## Latest validation\n\nThe local Python workspace currently passes 33 tests and bytecode compilation. This is not the upstream ARTEX test suite and is not full parity.\n\n## Required migration gates
 
 A component is complete only when all of the following are true:
 
