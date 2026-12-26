@@ -13,6 +13,7 @@ from artex.agents.goals import (
     GoalDecompositionEmptyInput,
     GoalDecompositionModeUnsupported,
     GoalDecompositionNoProvider,
+    GoalDecompositionTaskUnavailable,
     GoalsDecomposer,
 )
 from artex.llm.models import (
@@ -361,6 +362,7 @@ def test_scope_tool_is_opt_in_and_delegates_to_agent_scope_writer_only():
         store,
         task_id=55,
         scope_writer=scope_writer,
+        scope_guard=lambda _task_id, _value: None,
     ).decompose("Verify https://app.example.test/login."))
 
     assert calls == [(
@@ -400,7 +402,13 @@ def test_scope_writer_is_not_operator_approval_and_errors_are_returned_per_entry
         ),
         text_turn("Goal recorded."),
     ])
-    run(GoalsDecomposer(provider, store, task_id=4, scope_writer=writer).decompose("Test the explicit target."))
+    run(GoalsDecomposer(
+        provider,
+        store,
+        task_id=4,
+        scope_writer=writer,
+        scope_guard=lambda _task_id, _value: None,
+    ).decompose("Test the explicit target."))
 
     assert [item[1] for item in calls] == ["subdomain", "root_domain"]
     result_block = next(
@@ -488,3 +496,130 @@ def test_validation_errors_and_non_streaming_mode_are_explicitly_supported():
     assert result.attempts == 1
     assert provider.calls == 2
     assert all(request.tools for request in provider.requests)
+
+
+def test_scope_writer_requires_runtime_guard():
+    with pytest.raises(ValueError, match="scope_guard"):
+        GoalsDecomposer(
+            ScriptedProvider([]),
+            FakeExploration(),
+            task_id=4,
+            scope_writer=lambda *_args: None,
+        )
+
+
+def test_scope_guard_blocks_platform_endpoint_before_assetstore_writer():
+    store = FakeExploration()
+    writer_calls = []
+
+    def scope_writer(*args):
+        writer_calls.append(args)
+        return {"kind": args[1], "value": args[2], "source": "agent"}
+
+    provider = ScriptedProvider([
+        tool_turn(
+            (
+                "c1",
+                "add_task_scope",
+                {
+                    "entries": [
+                        {"kind": "subdomain", "value": "artex-egress-44:3128"},
+                        {"kind": "ip", "value": "192.0.2.80"},
+                    ],
+                    "reason": "operator supplied target",
+                },
+            ),
+            ("c2", "set_goals", {"text": "Test the target."}),
+        ),
+        text_turn("Goal recorded."),
+    ])
+
+    def guard(task_id, value):
+        if value == "artex-egress-44:3128":
+            return "the task's own sandbox egress proxy is not a target"
+        return None
+
+    run(GoalsDecomposer(
+        provider,
+        store,
+        task_id=44,
+        scope_writer=scope_writer,
+        scope_guard=guard,
+    ).decompose("Test 192.0.2.80."))
+
+    assert writer_calls == [(44, "ip", "192.0.2.80", "operator supplied target")]
+    result_block = next(
+        block
+        for message in provider.requests[1].messages
+        for block in message.content
+        if block.type.value == "tool_result" and block.tool_use_id == "c1"
+    )
+    data = json.loads(result_block.content[0].text)
+    assert data["errors"] == {
+        "0": "the task's own sandbox egress proxy is not a target"
+    }
+    assert len(data["added"]) == 1
+
+
+class TaskLookupConnection:
+    def __init__(self, row):
+        self.row = row
+        self.calls = []
+
+    async def fetchrow(self, query, *args):
+        self.calls.append((query, args))
+        return self.row
+
+
+class TaskLookupDatabase:
+    def __init__(self, row, exploration):
+        from contextlib import asynccontextmanager
+
+        self.connection = TaskLookupConnection(row)
+        self._exploration = exploration
+
+        @asynccontextmanager
+        async def acquire():
+            yield self.connection
+
+        self.acquire = acquire
+
+    def exploration(self, exploration_id):
+        assert exploration_id == 81
+        return self._exploration
+
+
+def test_for_task_binds_the_persisted_exploration_and_optional_guard():
+    store = FakeExploration()
+    database = TaskLookupDatabase({"exploration_id": 81}, store)
+    provider = ScriptedProvider([
+        tool_turn(("c1", "set_goals", {"text": "Verify the named API behavior"})),
+        text_turn("Task goal recorded."),
+    ])
+
+    decomposer = run(GoalsDecomposer.for_task(
+        provider,
+        database,
+        41,
+        verification_guidance="Use only recorded tool output.",
+    ))
+    result = run(decomposer.decompose("Verify the named API behavior."))
+
+    assert result.goals[0].text == "Verify the named API behavior"
+    assert decomposer.task_id == 41
+    assert decomposer.exploration is store
+    assert database.connection.calls == [(
+        database.connection.calls[0][0],
+        (41,),
+    )]
+    assert "deleted_at IS NULL" in database.connection.calls[0][0]
+    assert "archived_at IS NULL" in database.connection.calls[0][0]
+
+
+def test_for_task_refuses_deleted_or_archived_or_missing_task():
+    database = TaskLookupDatabase(None, FakeExploration())
+    with pytest.raises(GoalDecompositionTaskUnavailable, match="does not exist"):
+        run(GoalsDecomposer.for_task(ScriptedProvider([]), database, 41))
+
+    with pytest.raises(ValueError, match="positive integer"):
+        run(GoalsDecomposer.for_task(ScriptedProvider([]), database, 0))
