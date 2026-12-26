@@ -417,6 +417,7 @@ async def test_record_finding_rejects_boolean_and_invalid_exploration_or_intent_
     assert database.connection.calls == []
 
 
+@pytest.mark.asyncio
 async def test_record_finding_rejects_both_refs_and_prepared_evidence():
     prepared = _prepared()
     database = RecordDatabase()
