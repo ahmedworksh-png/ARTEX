@@ -7,6 +7,7 @@ import pytest
 
 from artex.agents.clean_room import (
     CleanRoomRun,
+    CleanRoomSessionRegistry,
     clean_room_browser_page_url,
     clean_room_runs_script,
     finding_runs_in_browser,
@@ -310,3 +311,125 @@ async def test_judge_reports_unchecked_signals_when_capture_or_browser_is_unavai
     assert not judgement.replayed
     assert "traffic capture was off" in judgement.detail
     assert "no browser was available" in judgement.detail
+
+
+class FakeRetestStore:
+    def __init__(self, retest):
+        self.retest = retest
+        self.context_calls = []
+        self.settlements = []
+
+    async def clean_room_context_for_conversation(
+        self,
+        conversation_id,
+        blob_store,
+        *,
+        traffic_store=None,
+        browser_check=None,
+    ):
+        self.context_calls.append((conversation_id, blob_store, traffic_store, browser_check))
+        return {"clean_room": True, "browser_check": browser_check}
+
+    async def for_conversation(self, conversation_id):
+        return self.retest if conversation_id == self.retest.conversation_id else None
+
+    async def settle_clean_room(self, retest_id, passed, detail):
+        self.settlements.append((retest_id, passed, detail))
+        return passed
+
+
+@pytest.mark.asyncio
+async def test_registry_requires_active_conversation_and_attaches_browser_check():
+    registry = CleanRoomSessionRegistry()
+    store = FakeRetestStore(
+        SimpleNamespace(
+            id=72,
+            conversation_id=51,
+            status="running",
+            verdict="",
+            summary="",
+            error="",
+        )
+    )
+    with pytest.raises(PermissionError, match="not running"):
+        await registry.context_for_conversation(51, store, object())
+
+    room = CleanRoomRun.from_bindings((), vuln_class="XSS")
+    room.browser_available = True
+    registry.register(51, room)
+    context = await registry.context_for_conversation(51, store, object())
+    assert context["clean_room"] is True
+    assert context["browser_check"]["available"] is True
+    assert context["browser_check"]["marker"] == room.marker
+
+    with pytest.raises(ValueError, match="already active"):
+        registry.register(51, room)
+
+
+@pytest.mark.asyncio
+async def test_registry_finish_judges_replay_settles_and_unregisters():
+    registry = CleanRoomSessionRegistry()
+    retest = SimpleNamespace(
+        id=72,
+        conversation_id=51,
+        status="completed",
+        verdict="reproduced",
+        summary="the expected output appeared",
+        error="",
+    )
+    store = FakeRetestStore(retest)
+    binding = _binding("proof", "https://target.example/orders/7")
+    room = CleanRoomRun.from_bindings((binding,))
+    registry.register(51, room)
+
+    async def replay(method, url, owner, started_at):
+        return (
+            method == "GET"
+            and url == "https://target.example/orders/7"
+            and owner == "retest-51"
+        )
+
+    judgement = await registry.finish(
+        51,
+        store,
+        traffic_enabled=True,
+        replay_probe=replay,
+    )
+    assert judgement is not None and judgement.confirmed
+    assert judgement.replayed
+    assert store.settlements == [(72, True, "")]
+    assert registry.get(51) is None
+    assert await registry.finish(
+        51,
+        store,
+        traffic_enabled=True,
+        replay_probe=replay,
+    ) is None
+
+
+@pytest.mark.asyncio
+async def test_registry_failure_or_timeout_never_settles_as_confirmed():
+    registry = CleanRoomSessionRegistry()
+    retest = SimpleNamespace(
+        id=73,
+        conversation_id=52,
+        status="completed",
+        verdict="reproduced",
+        summary="claimed",
+        error="",
+    )
+    store = FakeRetestStore(retest)
+    room = CleanRoomRun.from_bindings((_binding("proof", "https://target.example/a"),))
+    registry.register(52, room)
+
+    judgement = await registry.finish(
+        52,
+        store,
+        traffic_enabled=True,
+        replay_probe=None,
+        timed_out=True,
+    )
+    assert judgement is not None and not judgement.confirmed
+    assert "timed out" in judgement.detail
+    assert store.settlements == [(73, False, "clean-room retest timed out")]
+    assert registry.get(52) is None
