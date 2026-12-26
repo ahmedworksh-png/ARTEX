@@ -328,6 +328,45 @@ class FindingRetestStore:
             return None
         return _retest(row, snapshot=_value(row, "snapshot"))
 
+    async def context_for_conversation(
+        self,
+        conversation_id: int,
+    ) -> dict[str, Any] | None:
+        """Resolve the current retest and task constraints from a conversation ID.
+
+        The caller cannot supply a finding ID; the finding association is read
+        only from the server-owned retest row attached to this conversation.
+        """
+        retest = await self.for_conversation(conversation_id)
+        if retest is None:
+            return None
+        constraints: tuple[Any, ...] = ()
+        async with self.database.acquire() as connection:
+            owner = await connection.fetchrow(
+                "SELECT task_id FROM findings WHERE id=$1",
+                retest.finding_id,
+            )
+            raw_task_id = _value(owner, "task_id")
+            if raw_task_id is not None:
+                rows = await connection.fetch(
+                    """
+                    SELECT to_jsonb(c) AS constraint
+                    FROM task_constraints c
+                    JOIN tasks t ON t.exploration_id=c.exploration_id
+                    WHERE t.id=$1 AND t.deleted_at IS NULL
+                    ORDER BY c.id
+                    """,
+                    int(raw_task_id),
+                )
+                constraints = tuple(
+                    _decode_json(_value(row, "constraint", {}))
+                    for row in rows
+                )
+        return {
+            "retest": retest,
+            "current_constraints": constraints,
+        }
+
     async def fail_pending_for_conversation(
         self,
         conversation_id: int,
