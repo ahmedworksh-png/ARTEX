@@ -143,7 +143,7 @@ class RetestConnection:
         if "SELECT g.id" in query and "FOR UPDATE" in query:
             return []
         if "FROM task_constraints" in query:
-            return [{"constraint": {"kind": "allow", "value": "api.example.test"}}]
+            return [{"constraint_data": {"kind": "allow", "value": "api.example.test"}}]
         if "FROM task_scope" in query:
             return []
         if "LEFT JOIN LATERAL" in query:
