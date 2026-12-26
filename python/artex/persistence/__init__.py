@@ -1,5 +1,18 @@
 """PostgreSQL persistence infrastructure, migrations and exploration repositories."""
 
+from artex.persistence.better_proof import (
+    BETTER_CONTROL_TRAFFIC,
+    BETTER_PROOF_EVIDENCE_RUNES,
+    BETTER_PROOF_TRAFFIC,
+    answered_by_host,
+    better_proof,
+    evidence_url_host,
+    finding_hosts_tx,
+    improve_finding_proof_tx,
+    merge_better_evidence,
+    qualifying_proof,
+    repeats_proof,
+)
 from artex.persistence.findings import (
     FindingBatchResult,
     FindingFilter,
@@ -106,6 +119,17 @@ __all__ = [
     "FindingQuality",
     "FindingRecord",
     "FindingStore",
+    "BETTER_CONTROL_TRAFFIC",
+    "BETTER_PROOF_EVIDENCE_RUNES",
+    "BETTER_PROOF_TRAFFIC",
+    "answered_by_host",
+    "better_proof",
+    "evidence_url_host",
+    "finding_hosts_tx",
+    "improve_finding_proof_tx",
+    "merge_better_evidence",
+    "qualifying_proof",
+    "repeats_proof",
     "ActivityRecord",
     "Constraint",
     "Database",
