@@ -305,3 +305,177 @@ async def test_invalid_status_and_invalid_ids_are_rejected_before_database_acces
         await store.set_statuses_with_notify_for_tasks((7,), "confirmed", (False,))
 
     assert database.connection.calls == []
+
+
+@pytest.mark.asyncio
+async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_events(tmp_path):
+    import json
+    import os
+    import uuid
+
+    from artex.persistence import Database
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+    database = await Database.open(dsn, min_size=1, max_size=5)
+    await database.init_secrets(tmp_path / "triage-secret-keys", environment={})
+    exploration_id = task_id = finding_id = finding_node_id = invalid_goal_id = accepted_goal_id = 0
+    try:
+        suffix = uuid.uuid4().hex[:12]
+        exploration_id = await database.create_exploration(
+            f"triage-{suffix}",
+            "finding status side-effects",
+        )
+        async with database.acquire() as connection:
+            task_id = int(await connection.fetchval(
+                """
+                INSERT INTO tasks(name,description,goal,exploration_id)
+                VALUES($1,'triage integration','verify status effects',$2)
+                RETURNING id
+                """,
+                f"triage-task-{suffix}",
+                exploration_id,
+            ))
+
+        exploration = database.exploration(exploration_id)
+        finding_node_id = await exploration.add_node(
+            "finding",
+            {
+                "vulnclass": "idor",
+                "name": "Cross-account object access",
+                "severity": "high",
+                "summary": "Another account's object was returned.",
+            },
+            9,
+            "confirmed",
+            "triage-integration",
+        )
+        invalid_goal_id = await exploration.add_node(
+            "goal",
+            {"text": "validate the access-control proof"},
+            5,
+            "met",
+            "planner",
+        )
+        accepted_goal_id = await exploration.add_node(
+            "goal",
+            {"text": "risk acceptance does not invalidate this proof"},
+            5,
+            "met",
+            "planner",
+        )
+        await exploration.link(finding_node_id, "proves", invalid_goal_id)
+        await exploration.link(finding_node_id, "proves", accepted_goal_id)
+
+        finding_id = await database.finding_store().add_finding(
+            task_id,
+            finding_node_id,
+            "idor",
+            "Cross-account object access",
+            "high",
+            "Another account's object was returned.",
+            "The victim object was returned to another user.",
+            "triage-integration",
+            (),
+        )
+
+        first = await database.finding_store().set_status_with_notify(
+            finding_id,
+            "false_positive",
+        )
+        assert first.found and first.changed and first.notified
+        invalid_goal = await exploration.get_node(invalid_goal_id)
+        accepted_goal = await exploration.get_node(accepted_goal_id)
+        assert invalid_goal is not None and invalid_goal.state == "open"
+        assert accepted_goal is not None and accepted_goal.state == "open"
+
+        second = await database.finding_store().set_status_with_notify(
+            finding_id,
+            "risk_accepted",
+        )
+        assert second.changed and second.notified
+        accepted_goal = await exploration.get_node(accepted_goal_id)
+        assert accepted_goal is not None and accepted_goal.state == "open"
+
+        no_op = await database.finding_store().set_status_with_notify(
+            finding_id,
+            "risk_accepted",
+        )
+        assert no_op.found and not no_op.changed and not no_op.notified
+
+        async with database.acquire() as connection:
+            finding = await connection.fetchrow(
+                "SELECT status FROM findings WHERE id=$1",
+                finding_id,
+            )
+            node_payload = await connection.fetchval(
+                "SELECT payload FROM exploration_nodes WHERE id=$1",
+                finding_node_id,
+            )
+            events = await connection.fetch(
+                """
+                SELECT kind,snapshot
+                FROM notification_events
+                WHERE finding_id=$1
+                ORDER BY id
+                """,
+                finding_id,
+            )
+
+        if isinstance(node_payload, str):
+            node_payload = json.loads(node_payload)
+        assert finding["status"] == "risk_accepted"
+        assert node_payload["status"] == "risk_accepted"
+        assert len(events) == 2
+        snapshots = [
+            json.loads(row["snapshot"]) if isinstance(row["snapshot"], str) else row["snapshot"]
+            for row in events
+        ]
+        assert [row["kind"] for row in events] == [
+            "finding_status_changed",
+            "finding_status_changed",
+        ]
+        assert [(item["from_status"], item["to_status"]) for item in snapshots] == [
+            ("pending", "false_positive"),
+            ("false_positive", "risk_accepted"),
+        ]
+        assert all(item["task_id"] == task_id for item in snapshots)
+    finally:
+        async with database.acquire() as connection:
+            if finding_id:
+                await connection.execute(
+                    "DELETE FROM notification_events WHERE finding_id=$1",
+                    finding_id,
+                )
+                await connection.execute(
+                    "DELETE FROM findings WHERE id=$1",
+                    finding_id,
+                )
+            for goal_id in (invalid_goal_id, accepted_goal_id):
+                if goal_id:
+                    await connection.execute(
+                        "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                        goal_id,
+                    )
+                    await connection.execute(
+                        "DELETE FROM exploration_nodes WHERE id=$1",
+                        goal_id,
+                    )
+            if finding_node_id:
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                    finding_node_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1",
+                    finding_node_id,
+                )
+            if task_id:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", task_id)
+            if exploration_id:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1",
+                    exploration_id,
+                )
+        await database.close()
