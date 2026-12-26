@@ -47,6 +47,17 @@ class Database:
         self.migrations = migrations
         self.secret_box: Any | None = None
         self.traffic_trace_key: bytes | None = None
+        self._decoy_traffic_checker: Any | None = None
+
+    def set_decoy_traffic_checker(self, checker: Any | None) -> None:
+        """Register the traffic-backed decoy checker used by goal revalidation."""
+        if checker is not None and not callable(checker):
+            raise TypeError("decoy traffic checker must be callable or None")
+        self._decoy_traffic_checker = checker
+
+    def decoy_traffic_checker(self) -> Any | None:
+        """Return the currently registered decoy checker, if one is configured."""
+        return self._decoy_traffic_checker
 
     @classmethod
     async def open(
