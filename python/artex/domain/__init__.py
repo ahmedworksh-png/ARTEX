@@ -25,6 +25,14 @@ from artex.domain.models import (
     Asset, ConstraintEffect, Finding, FindingSeverity, Intent, IntentStatus,
     Observation, OperationConstraint, ScopeEntry, ScopeKind, Task, TaskStatus,
 )
+from artex.domain.provenance import (
+    FACT_EVIDENCE_MAX_LINES,
+    FACT_EVIDENCE_MIN_RUNES,
+    evidence_lines_in,
+    fact_evidence_lines,
+    fact_quoted_lines,
+    normalize_operator_match_text,
+)
 from artex.domain.scope import ScopeDecision, ScopePolicy, normalize_target_host
 from artex.domain.traffic import (
     DEFAULT_TRAFFIC_ROLE, TRAFFIC_ROLES, TrafficRef, TrafficReferenceError,
@@ -36,6 +44,9 @@ from artex.domain.traffic import (
 __all__ = [
     "capability_goal_refusal", "flatten_goal", "is_capability_goal",
     "is_negative_statement", "is_negative_statement_for", "is_root_privilege_goal",
+    "FACT_EVIDENCE_MAX_LINES", "FACT_EVIDENCE_MIN_RUNES",
+    "evidence_lines_in", "fact_evidence_lines", "fact_quoted_lines",
+    "normalize_operator_match_text",
     "Asset", "ConstraintEffect", "Finding", "FindingQuality", "FindingSeverity",
     "Intent", "IntentStatus", "Observation", "OperationConstraint", "ScopeDecision",
     "ScopeEntry", "ScopeKind", "ScopePolicy", "Task", "TaskStatus",
