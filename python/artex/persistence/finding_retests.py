@@ -490,6 +490,7 @@ class FindingRetestStore:
         blob_store: Any,
         *,
         traffic_store: Any = None,
+        browser_check: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Build the restricted, request-only context for a clean-room session.
 
@@ -610,13 +611,16 @@ class FindingRetestStore:
                 exchange["request_note"] = "; ".join(notes)
             exchanges.append(exchange)
 
-        return {
+        result = {
             "clean_room": True,
             "rules": CLEAN_ROOM_RULES,
             "exchanges": exchanges,
             "expected": {"response_contains": list(record.quotes)},
             "constraints": context["current_constraints"],
         }
+        if browser_check:
+            result["browser_check"] = dict(browser_check)
+        return result
 
     async def fail_pending_for_conversation(
         self,
