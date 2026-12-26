@@ -2,6 +2,8 @@
 
 from artex.knowledge import canonical_cwe, cwe_source_info, known_cwe_count
 
+from artex.reporting.claims import ClaimViolation, require_supported_claims, unsupported_claim
+
 from artex.reporting.exports import (
     CSV_HEADERS,
     MAX_FINDING_FILENAME_BASE_BYTES,
@@ -39,6 +41,9 @@ __all__ = [
     "canonical_cwe",
     "cwe_source_info",
     "known_cwe_count",
+    "ClaimViolation",
+    "require_supported_claims",
+    "unsupported_claim",
     "CSV_HEADERS",
     "MAX_FINDING_FILENAME_BASE_BYTES",
     "csv_cell",

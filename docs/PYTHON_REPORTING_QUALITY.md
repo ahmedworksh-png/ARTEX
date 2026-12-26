@@ -30,3 +30,14 @@ untrusted.
 Spreadsheet formula prefixes are neutralized, filenames are normalized and
 bounded in UTF-8 bytes, and the finding ID suffix is preserved. CWE resolution is
 injected; without the migrated knowledge pack the CWE column remains empty.
+
+
+## Unsupported absolute-claim checks
+
+The Python report layer now parses CommonMark prose before checking a small set of
+absolute assertions: 100% secure/safe, unhackable, fully compliant, and zero-day.
+It excludes block quotes, fenced/indented code, raw HTML, inline code and
+autolinks; recognizes negation and advice/conditional language; strips quotations
+and URLs; and requires a CVE/GHSA/ZDI/CERT/CC VU identifier for a zero-day claim.
+This check does not verify the underlying security assertion; it only blocks these
+unsupported absolute claims. The parser is an explicit runtime dependency.
