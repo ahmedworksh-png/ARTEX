@@ -335,7 +335,7 @@ async def test_postgres_retest_lifecycle_updates_finding_notifications_and_rsi_l
     database = await Database.open(dsn, min_size=1, max_size=5)
     await database.init_secrets(
         tmp_path / "retest-secret-keys",
-        environment={"ARTEX_SECRET_KEY": (b"r" * 32).hex()},
+        environment={"ARTEX_SECRET_KEY": (b"t" * 32).hex()},
     )
     exploration_id = task_id = intent_id = finding_id = node_id = retest_id = conversation_id = 0
     try:
