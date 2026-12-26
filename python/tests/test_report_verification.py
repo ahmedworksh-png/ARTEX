@@ -10,14 +10,35 @@ from artex.persistence.findings import FindingStore
 from artex.persistence.report_verification import (
     FindingReportVerificationResult,
     ReportEvidenceChanged,
+    clean_room_next,
     update_finding_report_with_verification,
+)
+from artex.persistence.finding_retests import (
+    CLEAN_ROOM_PASSED,
+    CleanRoomRecord,
+    CleanRoomRun,
 )
 
 
 class ReportConnection:
-    def __init__(self, *, owner_task=9, node_id=700, versions=(12,)):
+    def __init__(
+        self,
+        *,
+        owner_task=9,
+        node_id=700,
+        versions=(12,),
+        severity="high",
+        verification_status="unverified",
+        clean_room_runs=(),
+    ):
         self.owner_task = owner_task
         self.node_id = node_id
+        self.severity = severity
+        self.verification_status = verification_status
+        self.clean_room_runs = tuple(clean_room_runs)
+        self.next_conversation_id = 501
+        self.next_retest_id = 601
+        self.reserved_snapshot = None
         self.versions = list(versions)
         self.calls = []
         self.updates = []
@@ -26,9 +47,13 @@ class ReportConnection:
         self.calls.append(("execute", query, args))
         if "UPDATE findings" in query and "SET report=$2" in query:
             self.updates.append(args)
+        if "INSERT INTO conversation_activities" in query:
+            self.initial_activity = args
         return "UPDATE 1"
 
     async def fetchrow(self, query, *args):
+        if "snapshot->'clean_room' AS clean_room" in query:
+            return self.clean_room_runs
         self.calls.append(("fetchrow", query, args))
         if "SELECT id,task_id FROM findings WHERE node_id=$1" in query:
             if self.owner_task is None:
@@ -39,6 +64,21 @@ class ReportConnection:
         if "SELECT evidence_version FROM findings WHERE id=$1 FOR UPDATE" in query:
             version = self.versions.pop(0) if len(self.versions) > 1 else self.versions[0]
             return {"evidence_version": version}
+        if "SELECT task_id,node_id,severity,verification_status,verification_note" in query:
+            return {
+                "task_id": self.owner_task,
+                "node_id": self.node_id,
+                "severity": self.severity,
+                "verification_status": self.verification_status,
+                "verification_note": "previous verification note",
+            }
+        if "SELECT title FROM findings" in query or "SELECT COALESCE(NULLIF(name" in query:
+            return {"title": "Sensitive object access"}
+        if "INSERT INTO conversations" in query:
+            return {"id": self.next_conversation_id}
+        if "INSERT INTO finding_retests" in query:
+            self.reserved_snapshot = json.loads(args[3])
+            return {"id": self.next_retest_id}
         if "SELECT task_id,node_id" in query and "FOR UPDATE" in query:
             return {"task_id": self.owner_task, "node_id": self.node_id}
         raise AssertionError(f"unexpected fetchrow: {query}")
@@ -276,3 +316,245 @@ async def test_report_write_persists_not_assessed_when_capture_version_is_unavai
     assert result.verification_status == VERIFICATION_NOT_ASSESSED
     assert "capture store unavailable" in result.verification_note
     assert database.connection.updates[0][2] == 14
+
+
+def _clean_run(run_id, status, evidence_version, outcome=""):
+    return CleanRoomRun(
+        retest_id=run_id,
+        status=status,
+        record=CleanRoomRecord(
+            evidence_version=evidence_version,
+            poe_level=3,
+            quotes=("owner_id: 99",),
+            outcome=outcome,
+        ),
+    )
+
+
+def test_clean_room_next_obeys_active_passed_and_retry_limits():
+    decision, note = clean_room_next((), 12)
+    assert decision == "start" and note == ""
+
+    decision, note = clean_room_next(
+        (_clean_run(1, "running", 12),),
+        12,
+    )
+    assert decision == "refused" and "has not ended" in note
+
+    decision, note = clean_room_next(
+        (_clean_run(1, "completed", 12, CLEAN_ROOM_PASSED),),
+        12,
+    )
+    assert decision == "confirmed" and "confirmed by clean-room" in note
+
+    decision, _ = clean_room_next(
+        (
+            _clean_run(1, "completed", 12, "could not reproduce"),
+            _clean_run(2, "completed", 12, "could not reproduce again"),
+        ),
+        12,
+    )
+    assert decision == "refused"
+
+    decision, _ = clean_room_next(
+        tuple(_clean_run(i, "completed", 11, "older version") for i in range(1, 5)),
+        12,
+    )
+    assert decision == "start"
+
+    decision, _ = clean_room_next(
+        tuple(_clean_run(i, "completed", 10, "older version") for i in range(1, 6)),
+        12,
+    )
+    assert decision == "refused"
+
+
+@pytest.mark.asyncio
+async def test_high_critical_verified_report_is_held_and_clean_room_reserved_atomically(monkeypatch):
+    import artex.persistence.report_verification as module
+
+    async def assessment(database, finding_id, poe, quotes, blob_store):
+        return VerificationAssessment(
+            VERIFICATION_VERIFIED,
+            "",
+            evidence_version=12,
+            has_version=True,
+        )
+
+    monkeypatch.setattr(module, "assess_finding_verification", assessment)
+    database = ReportDatabase(
+        ReportConnection(severity="critical", versions=(12,))
+    )
+
+    result = await update_finding_report_with_verification(
+        database,
+        9,
+        700,
+        "The API returned the victim invoice.",
+        3,
+        ("owner_id: 99",),
+        object(),
+        clean_room_enabled=True,
+    )
+
+    assert result.saved and result.held
+    assert result.verification_status == "unverified"
+    assert result.reserved_retest_id == 601
+    assert result.reserved_conversation_id == 501
+    assert database.connection.reserved_snapshot == {
+        "clean_room": {
+            "evidence_version": 12,
+            "poe_level": 3,
+            "quotes": ["owner_id: 99"],
+        }
+    }
+    assert database.connection.initial_activity[-1] == module.CLEAN_ROOM_MESSAGE
+    assert database.connection.updates[0][4] == "unverified"
+
+
+@pytest.mark.asyncio
+async def test_clean_room_is_not_started_when_disabled_low_severity_or_already_verified(monkeypatch):
+    import artex.persistence.report_verification as module
+
+    async def assessment(database, finding_id, poe, quotes, blob_store):
+        return VerificationAssessment(
+            VERIFICATION_VERIFIED,
+            "",
+            evidence_version=12,
+            has_version=True,
+        )
+
+    monkeypatch.setattr(module, "assess_finding_verification", assessment)
+
+    low = ReportDatabase(ReportConnection(severity="medium", versions=(12,)))
+    result = await update_finding_report_with_verification(
+        low, 9, 700, "The endpoint exposed an invoice.", 3,
+        ("owner_id: 99",), object(), clean_room_enabled=True,
+    )
+    assert result.verification_status == VERIFICATION_VERIFIED
+    assert not result.held
+    assert low.connection.reserved_snapshot is None
+
+    disabled = ReportDatabase(ReportConnection(severity="critical", versions=(12,)))
+    result = await update_finding_report_with_verification(
+        disabled, 9, 700, "The endpoint exposed an invoice.", 3,
+        ("owner_id: 99",), object(), clean_room_enabled=False,
+    )
+    assert result.verification_status == VERIFICATION_VERIFIED
+    assert not result.held
+    assert disabled.connection.reserved_snapshot is None
+
+    verified = ReportDatabase(
+        ReportConnection(
+            severity="critical",
+            versions=(12,),
+            verification_status="verified",
+        )
+    )
+    result = await update_finding_report_with_verification(
+        verified, 9, 700, "The endpoint exposed an invoice.", 3,
+        ("owner_id: 99",), object(), clean_room_enabled=True,
+    )
+    assert result.verification_status == VERIFICATION_VERIFIED
+    assert result.verification_note == "previous verification note"
+    assert not result.held
+    assert verified.connection.reserved_snapshot is None
+
+
+@pytest.mark.asyncio
+async def test_clean_room_waits_for_active_run_and_preserves_prior_passed_run(monkeypatch):
+    import artex.persistence.report_verification as module
+
+    async def assessment(database, finding_id, poe, quotes, blob_store):
+        return VerificationAssessment(
+            VERIFICATION_VERIFIED,
+            "",
+            evidence_version=12,
+            has_version=True,
+        )
+
+    monkeypatch.setattr(module, "assess_finding_verification", assessment)
+    active = ReportDatabase(
+        ReportConnection(
+            severity="high",
+            versions=(12,),
+            clean_room_runs=(
+                {
+                    "id": 600,
+                    "status": "running",
+                    "clean_room": {
+                        "evidence_version": 12,
+                        "poe_level": 3,
+                        "quotes": ["owner_id: 99"],
+                        "outcome": "",
+                    },
+                },
+            ),
+        )
+    )
+    result = await update_finding_report_with_verification(
+        active, 9, 700, "Victim invoice was disclosed.", 3,
+        ("owner_id: 99",), object(), clean_room_enabled=True,
+    )
+    assert result.verification_status == "unverified"
+    assert not result.held
+    assert "has not ended" in result.verification_note
+    assert active.connection.reserved_snapshot is None
+
+    passed = ReportDatabase(
+        ReportConnection(
+            severity="high",
+            versions=(12,),
+            clean_room_runs=(
+                {
+                    "id": 600,
+                    "status": "completed",
+                    "clean_room": {
+                        "evidence_version": 12,
+                        "poe_level": 3,
+                        "quotes": ["owner_id: 99"],
+                        "outcome": CLEAN_ROOM_PASSED,
+                    },
+                },
+            ),
+        )
+    )
+    result = await update_finding_report_with_verification(
+        passed, 9, 700, "Victim invoice was disclosed.", 3,
+        ("owner_id: 99",), object(), clean_room_enabled=True,
+    )
+    assert result.verification_status == VERIFICATION_VERIFIED
+    assert not result.held
+    assert "confirmed by clean-room retest #600" in result.verification_note
+
+
+@pytest.mark.asyncio
+async def test_nonverified_report_supersedes_outstanding_clean_room(monkeypatch):
+    import artex.persistence.report_verification as module
+
+    async def assessment(database, finding_id, poe, quotes, blob_store):
+        return VerificationAssessment(
+            VERIFICATION_UNVERIFIED,
+            "quote not found",
+            evidence_version=12,
+            has_version=True,
+        )
+
+    monkeypatch.setattr(module, "assess_finding_verification", assessment)
+    database = ReportDatabase(
+        ReportConnection(
+            severity="critical",
+            versions=(12,),
+            clean_room_runs=(),
+        )
+    )
+    result = await update_finding_report_with_verification(
+        database, 9, 700, "Insufficient evidence.", 2,
+        ("owner_id: 99",), object(), clean_room_enabled=True,
+    )
+    assert result.verification_status == VERIFICATION_UNVERIFIED
+    assert any(
+        "snapshot=jsonb_set" in query and CLEAN_ROOM_SUPERSEDED in args
+        for kind, query, args in database.connection.calls
+        if kind == "execute"
+    )
