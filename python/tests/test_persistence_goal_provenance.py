@@ -13,12 +13,12 @@ class ProvenanceConnection:
 
     async def fetchval(self, query, *args):
         self.calls.append((query, args))
+        if "SELECT id" in query and "node_id=$2" in query:
+            return 31 if args[2] == "exact human quote" else None
         if "worker='user' AND kind='user'" in query:
             return args[1] == 31
         if "kind='tool_result'" in query:
             return args[1] == 32
-        if "SELECT id" in query and "node_id=$2" in query:
-            return 31 if args[2] == "exact human quote" else None
         raise AssertionError(f"unexpected fetchval: {query}")
 
     async def fetchrow(self, query, *args):
