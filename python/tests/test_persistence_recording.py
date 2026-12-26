@@ -402,6 +402,21 @@ async def test_record_finding_prepares_refs_inside_same_task_lock_transaction():
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_record_finding_rejects_boolean_and_invalid_exploration_or_intent_ids():
+    database = RecordDatabase()
+    recorder = FindingRecorder(database, 77)
+    for changes in (
+        {"exploration_id": True},
+        {"exploration_id": -1},
+        {"intent_id": True},
+        {"intent_id": -1},
+    ):
+        with pytest.raises(ValueError):
+            await recorder.record(_input(**changes))
+    assert database.connection.calls == []
+
+
 async def test_record_finding_rejects_both_refs_and_prepared_evidence():
     prepared = _prepared()
     database = RecordDatabase()
