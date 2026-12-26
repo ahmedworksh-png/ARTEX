@@ -43,8 +43,15 @@ from artex.persistence.traffic_locks import (
     lock_finding_evidence_tx,
     lock_task_evidence_tx,
 )
+from artex.persistence.traffic_prepare import (
+    TrafficEvidenceExchange,
+    TrafficEvidencePreparer,
+    TrafficPreparationError,
+)
 from artex.persistence.traffic_evidence import (
     EvidenceBindingNotFoundError,
+    FindingOwnerMismatchError,
+    FindingWithoutTaskError,
     PreparedTrafficEvidence,
     FINDING_EVIDENCE_LOCK_KEY,
     FindingTraffic,
@@ -137,8 +144,13 @@ __all__ = [
     "FindingTrafficNotFound",
     "FindingTrafficStore",
     "EvidenceBindingNotFoundError",
+    "FindingOwnerMismatchError",
+    "FindingWithoutTaskError",
     "PreparedTrafficEvidence",
     "TrafficEvidenceSnapshot",
+    "TrafficEvidenceExchange",
+    "TrafficEvidencePreparer",
+    "TrafficPreparationError",
     "ACTIVE_ARCHIVE_STATES",
     "ARCHIVE_FAILED",
     "EvidenceVersionConflict",
