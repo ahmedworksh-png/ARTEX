@@ -213,12 +213,12 @@ async def test_stage_findings_export_copies_bodies_and_returns_frozen_metadata(t
         str(tmp_path / "staged"),
     )
 
-    assert staged[0]["name"] == "BOLA"
-    assert staged[0]["traffic_count"] == 1
-    assert staged[0]["evidence_version"] == 6
-    assert staged[0]["report_evidence_version"] == 5
-    assert staged[0]["report"] == version["report"]
-    assert staged[0]["traffic_bindings"][0].snapshot.req_head.startswith("POST /orders/7")
+    assert staged[0].name == "BOLA"
+    assert staged[0].traffic_count == 1
+    assert staged[0].evidence_version == 6
+    assert staged[0].report_evidence_version == 5
+    assert staged[0].report == version["report"]
+    assert staged[0].traffic_bindings[0].snapshot.req_head.startswith("POST /orders/7")
     assert original == {"id": 7, "name": "BOLA", "severity": "high"}
     assert connection.calls[0][2] == (FINDING_EVIDENCE_LOCK_KEY,)
     staged_store = EvidenceBlobStore(tmp_path / "staged")
