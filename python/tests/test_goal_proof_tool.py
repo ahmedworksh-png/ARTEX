@@ -124,12 +124,12 @@ def test_prove_goal_tool_uses_approval_by_default_and_accepts_injected_permissio
 
     tool = create_prove_goal_tool(GoalProofService(GoalToolStore()))
     decision = tool.check_permissions({}, PermissionContext())
-    assert decision.kind.value == "ask_user"
+    assert decision.behavior.value == "ask"
+    assert "approve prove_goal" in decision.message
 
     custom = create_prove_goal_tool(
         GoalProofService(GoalToolStore()),
-        permissions=lambda _value, _context: PermissionDecision.allow("agent policy"),
+        permissions=lambda _value, _context: PermissionDecision.allowed(),
     )
     custom_decision = custom.check_permissions({}, PermissionContext())
-    assert custom_decision.kind.value == "allow"
-    assert "agent policy" in custom_decision.reason
+    assert custom_decision.behavior.value == "allow"
