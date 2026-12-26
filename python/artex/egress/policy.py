@@ -226,8 +226,15 @@ def _unmap_network(network):
     return network
 
 
+def _clean_address(address):
+    if isinstance(address, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        return ipaddress.ip_address(str(address).split("%", 1)[0])
+    return ipaddress.ip_address(str(address).split("%", 1)[0])
+
+
 def translated_ipv4(address):
     """Extract the embedded IPv4 from IPv4-mapped, RFC6052 NAT64 or 6to4."""
+    address = _clean_address(address)
     if isinstance(address, ipaddress.IPv6Address):
         if address.ipv4_mapped is not None:
             return address.ipv4_mapped
@@ -239,6 +246,7 @@ def translated_ipv4(address):
 
 
 def _metadata_or_management(address) -> bool:
+    address = _clean_address(address)
     address = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped else address
     extracted = translated_ipv4(address)
     if extracted is not None:
@@ -249,6 +257,7 @@ def _metadata_or_management(address) -> bool:
 
 
 def _default_denied(address) -> bool:
+    address = _clean_address(address)
     extracted = translated_ipv4(address)
     if extracted is not None:
         address = extracted
@@ -259,6 +268,7 @@ def _default_denied(address) -> bool:
 
 
 def _never_denied(address, extra_never) -> bool:
+    address = _clean_address(address)
     if _metadata_or_management(address):
         return True
     if address in NAT64_LOCAL_USE:
@@ -573,11 +583,8 @@ class EgressPolicy:
             return self.resolve_and_check(host, resolved_addresses)
         return self.resolve_and_check(host, ())
 
-    def _as_public_rule(self, rule: _ParsedDeny) -> DenyRule:
-        return DenyRule(rule.kind, rule.pattern)
-
-
 def _needs_scope_cidr(address, local_addresses: Iterable) -> bool:
+    address = _clean_address(address)
     if _default_denied(address):
         return True
     address = ipaddress.ip_address(str(address).split("%", 1)[0])
