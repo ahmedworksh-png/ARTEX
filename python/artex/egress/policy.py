@@ -111,6 +111,7 @@ class EgressDecision:
     reason: str
     resolved_ip: str = ""
     rule: DenyRule | None = None
+    requires_resolution: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,8 +287,8 @@ def _canonical_deny_domain(pattern: str, kind: str) -> str:
     if kind == "domain_suffix":
         if value.startswith("*."):
             value = value[2:]
-        else:
-            value = value.lstrip(".")
+        elif value.startswith("."):
+            value = value[1:]
     return _canonical_domain(value)
 
 
@@ -579,7 +580,12 @@ class EgressPolicy:
                     return EgressDecision(False, host, f"domain is blocked by {rule.kind} rule {rule.pattern!r}")
                 if not self.domain_allowed(host):
                     return EgressDecision(False, host, "domain is not in task scope")
-                return EgressDecision(True, host, "domain is in task scope; DNS validation remains required")
+                return EgressDecision(
+                    False,
+                    host,
+                    "domain is in task scope but DNS validation is required before connecting",
+                    requires_resolution=True,
+                )
             return self.resolve_and_check(host, resolved_addresses)
         return self.resolve_and_check(host, ())
 
