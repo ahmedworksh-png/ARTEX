@@ -365,7 +365,8 @@ class GoalsDecomposer:
 
     def _scope_tool(self) -> BuiltTool | None:
         writer = self.scope_writer
-        if writer is None or self.task_id <= 0:
+        guard = self.scope_guard
+        if writer is None or guard is None or self.task_id <= 0:
             return None
 
         async def add_one(item: Any, reason: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -382,6 +383,11 @@ class GoalsDecomposer:
             if not reason:
                 return None, "reason must not be empty"
             try:
+                guard_result = guard(self.task_id, value)
+                if inspect.isawaitable(guard_result):
+                    guard_result = await guard_result
+                if guard_result:
+                    return None, str(guard_result)
                 result = writer(self.task_id, kind, value, reason)
                 if inspect.isawaitable(result):
                     result = await result
@@ -521,7 +527,7 @@ class GoalsDecomposer:
 
         before = await self._existing_goal_ids()
         system = GOALS_SYSTEM_PROMPT
-        if self.scope_writer is not None and self.task_id > 0:
+        if self.scope_writer is not None and self.scope_guard is not None and self.task_id > 0:
             system += GOALS_SCOPE_TAIL
         if self.verification_guidance:
             system += "\n\n" + self.verification_guidance
