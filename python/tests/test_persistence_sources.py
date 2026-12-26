@@ -32,7 +32,10 @@ class SourceConnection:
         if "FROM tasks AS owner" in query:
             return list(self.source_rows)
         if "FROM exploration_nodes" in query:
-            return list(self.nodes_by_exploration.get(int(args[0]), []))
+            rows = list(self.nodes_by_exploration.get(int(args[0]), []))
+            if "kind=$2" in query and len(args) > 1:
+                rows = [row for row in rows if row[1] == args[1]]
+            return rows
         return []
 
     async def fetchrow(self, query, *args):
