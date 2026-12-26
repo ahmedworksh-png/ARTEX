@@ -8,6 +8,14 @@ from artex.domain.cors import (
     validate_cors_proof,
     validate_cors_proof_heads,
 )
+from artex.domain.goal_gate import (
+    capability_goal_refusal,
+    flatten_goal,
+    is_capability_goal,
+    is_negative_statement,
+    is_negative_statement_for,
+    is_root_privilege_goal,
+)
 from artex.domain.findings import (
     FINDING_STATUSES, REPORT_STATES, SEVERITIES, VERIFICATION_STATUSES,
     FindingQuality, normalize_severity, resolve_finding_name, severity_rank,
@@ -26,6 +34,8 @@ from artex.domain.traffic import (
 )
 
 __all__ = [
+    "capability_goal_refusal", "flatten_goal", "is_capability_goal",
+    "is_negative_statement", "is_negative_statement_for", "is_root_privilege_goal",
     "Asset", "ConstraintEffect", "Finding", "FindingQuality", "FindingSeverity",
     "Intent", "IntentStatus", "Observation", "OperationConstraint", "ScopeDecision",
     "ScopeEntry", "ScopeKind", "ScopePolicy", "Task", "TaskStatus",
