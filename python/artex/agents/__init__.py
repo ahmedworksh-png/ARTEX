@@ -12,6 +12,20 @@ from artex.agents.clean_room import (
 )
 from artex.agents.goal_proof import GoalProofResult, GoalProofService
 from artex.agents.goal_tools import PROVE_GOAL_DESCRIPTION, create_prove_goal_tool
+from artex.agents.goals import (
+    AssetScopeWriter,
+    GOALS_SCOPE_TAIL,
+    GOALS_STRICT_RETRY_PROMPT,
+    GOALS_SYSTEM_PROMPT,
+    GoalDecompositionContractError,
+    GoalDecompositionEmptyInput,
+    GoalDecompositionError,
+    GoalDecompositionModeUnsupported,
+    GoalDecompositionNoProvider,
+    GoalDecompositionResult,
+    GoalSpec,
+    GoalsDecomposer,
+)
 from artex.agents.harness import AgentSession, HarnessOptions
 from artex.agents.persistent import PersistentAgentSession
 from artex.agents.retest_runner import (
@@ -20,6 +34,18 @@ from artex.agents.retest_runner import (
 )
 
 __all__ = [
+    "AssetScopeWriter",
+    "GOALS_SCOPE_TAIL",
+    "GOALS_STRICT_RETRY_PROMPT",
+    "GOALS_SYSTEM_PROMPT",
+    "GoalDecompositionContractError",
+    "GoalDecompositionEmptyInput",
+    "GoalDecompositionError",
+    "GoalDecompositionModeUnsupported",
+    "GoalDecompositionNoProvider",
+    "GoalDecompositionResult",
+    "GoalSpec",
+    "GoalsDecomposer",
     "PROVE_GOAL_DESCRIPTION",
     "create_prove_goal_tool",
     "GoalProofResult",
