@@ -158,7 +158,7 @@ def test_collect_kind_pages_stops_on_empty_or_nonadvancing_cursor():
     assert [item.id for item in collect_kind_pages(fetch)] == [10, 9, 8, 7, 6]
     assert seen == [0, 9, 7]
 
-    assert collect_kind_pages(lambda _before: ([Item(0)], True)) == ()
+    assert [item.id for item in collect_kind_pages(lambda _before: ([Item(0)], True))] == [0]
 
 
 def test_claim_intent_generates_128_bit_token_and_uses_atomic_ready_update():
