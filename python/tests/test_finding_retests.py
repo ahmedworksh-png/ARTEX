@@ -138,6 +138,32 @@ class RetestConnection:
 
     async def fetch(self, query, *args):
         self.calls.append(("fetch", query, args))
+        if "FROM finding_retests" in query and "status IN ('pending','running')" in query:
+            return [
+                {
+                    "id": 91,
+                    "finding_id": 7,
+                    "conversation_id": 51,
+                    "status": "running",
+                }
+            ]
+        if "FROM finding_retests" in query and "WHERE finding_id=$1" in query:
+            return [
+                {
+                    "id": 91,
+                    "finding_id": 7,
+                    "conversation_id": 51,
+                    "status": "completed",
+                    "verdict": "fixed",
+                    "notes": "notes",
+                    "summary": "summary",
+                    "evidence": "evidence",
+                    "error": "",
+                    "created_at": datetime(2026, 12, 26, tzinfo=timezone.utc),
+                    "started_at": datetime(2026, 12, 26, tzinfo=timezone.utc),
+                    "finished_at": datetime(2026, 12, 26, tzinfo=timezone.utc),
+                }
+            ]
         if "SELECT id" in query and "FROM rsi_lesson" in query:
             return []
         if "SELECT g.id" in query and "FOR UPDATE" in query:
@@ -344,6 +370,36 @@ async def test_finish_rejects_invalid_terminal_state_and_recover_stops_active_re
     count = await FindingRetestStore(database).recover_interrupted()
     assert count == 1
     assert "SET status='stopped'" in database.connection.calls[-1][1]
+
+
+@pytest.mark.asyncio
+async def test_retest_history_active_list_and_pending_failure_are_available():
+    database = RetestDatabase()
+    store = FindingRetestStore(database)
+
+    history = await store.list_for_finding(7)
+    assert len(history) == 1
+    assert history[0].id == 91
+    assert history[0].status == "completed"
+    assert history[0].verdict == "fixed"
+
+    active = await store.list_active()
+    assert active == (
+        __import__("artex.persistence.finding_retests", fromlist=["ActiveFindingRetest"]).ActiveFindingRetest(
+            91, 7, 51, "running"
+        ),
+    )
+
+    count = await store.fail_pending_for_conversation(51, "conversation runner failed")
+    assert count == 1
+    update = next(
+        call for call in database.connection.calls
+        if call[0] == "execute" and "UPDATE finding_retests" in call[1]
+    )
+    assert "status='failed'" in update[1]
+    assert update[2] == (51, "conversation runner failed")
+
+    assert await store.fail_pending_for_conversation(0, "ignored") == 0
 
 
 @pytest.mark.asyncio
