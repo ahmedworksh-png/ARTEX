@@ -576,6 +576,7 @@ async def test_nonverified_report_supersedes_outstanding_clean_room(monkeypatch)
 @pytest.mark.asyncio
 async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(tmp_path):
     import hashlib
+    import json
     import os
     import uuid
     from datetime import datetime, timezone
