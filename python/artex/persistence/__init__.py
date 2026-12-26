@@ -40,6 +40,15 @@ from artex.persistence.findings import (
     FindingStore,
 )
 
+from artex.persistence.lessons import (
+    LESSON_ACTION_MAX,
+    LESSON_CUE_MAX,
+    LESSON_DETAIL_MAX,
+    extract_lessons_for_task_tx,
+    lesson_dedupe_key,
+    lesson_text,
+    sync_lessons_for_findings_tx,
+)
 from artex.persistence.counterevidence import (
     FindingTaskOwnershipError,
     append_finding_counterevidence_for_task,
@@ -146,6 +155,13 @@ __all__ = [
     "FindingStore",
     "GOAL_INVALIDATING_FINDING_STATUSES",
     "NOTIFY_EVENT_FINDING_STATUS_CHANGED",
+    "LESSON_ACTION_MAX",
+    "LESSON_CUE_MAX",
+    "LESSON_DETAIL_MAX",
+    "extract_lessons_for_task_tx",
+    "lesson_dedupe_key",
+    "lesson_text",
+    "sync_lessons_for_findings_tx",
     "FindingTaskOwnershipError",
     "set_finding_statuses_with_notify",
     "FindingProofCheck",
