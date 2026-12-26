@@ -56,15 +56,19 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 45. `ef471a43` / `7a74dd6e` — task-scoped counterevidence append under evidence/task/finding locks, with ownership checks and duplicate suppression.
 46. `500b8e77` / `f8790782` / `840eb773` — finding proof verification against linked asset hosts and capture existence, plus version-fenced proves linking and goal completion.
 47. `f8e53b9e` / `c4ab5d73` — correct secret backfill identity for the tools table (key, not id) with regression coverage.
+48. `5c066590` / `44b15fb3` / `4eb3fa27` — transactional finding triage: single/bulk/task-scoped status updates, task/finding/evidence locks, graph payload mirroring, goal proof revalidation and savepoint-isolated status notifications.
+49. `c2a199a3` / `9cb00dae` — deterministic RSI lesson extraction and withdrawal: company/category scope, positive/negative/caution lessons, finding/retest evidence, dedupe keys, retained withdrawal history and transactional sync on triage changes.
+50. `4ee18c56` / `08d14e99` / `f5ef0715` — task lesson selection, company/category ranking, evidence rendering with Unicode rune limits, and `shadow`/`inject` usage logging via `Database.lesson_store()`.
+51. `92bd4170` / `a42cf5bd` / `81957693` — PostgreSQL integration and regression coverage for lesson scope, triage rollback, renderer boundaries, and stale proof fences.
 
 ## Local validation
 
-The migration workspace was tested with Python 3.13.5:
+The migration workspace was tested with Python 3.13.18:
 
-- GitHub Actions run `51950429779` for commit `c4ab5d735e2a` completed successfully: **595 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
-- GitHub Actions run `51949984241` for commit `c4ab5d735e2a` completed successfully before the final PostgreSQL integration fixture adjustment: 593 tests passed, plus Python compilation and wheel packaging.
-- GitHub Actions run `51949588541` for commit `fcc59aa61bcd` completed successfully: 576 tests passed and the full wheel/migration checks.
-- Earlier successful baselines include run `51948339268` (560 tests), run `51947718008` (488 tests), and run `51945672500` (404 tests).
+- GitHub Actions run `51954619448` for commit `a42cf5bd72ad` completed successfully: **621 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
+- GitHub Actions run `51954543706` for commit `4ee18c56978a` passed 612 tests and the full compile/package/PostgreSQL workflow.
+- GitHub Actions run `51954463675` for commit `819576939ae2` passed 612 tests, including transactional rollback coverage for RSI lesson sync.
+- Earlier successful baselines include run `51954390122` (611 tests) and run `51954329509` (606 tests).
 - Ruff and mypy remain configured but have not been run as part of CI.
 ## Important limitations
 
