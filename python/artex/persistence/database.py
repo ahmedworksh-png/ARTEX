@@ -195,6 +195,12 @@ class Database:
         from artex.persistence.findings import FindingStore
         return FindingStore(self)
 
+    def task_scope_store(self) -> Any:
+        """Return coverage-only task scope storage; it does not grant network egress."""
+        from artex.persistence.task_scope import TaskScopeStore
+
+        return TaskScopeStore(self)
+
     def lesson_store(self) -> Any:
         """Return task-scoped RSI lesson retrieval, rendering and usage logging."""
         from artex.persistence.lesson_store import LessonStore
