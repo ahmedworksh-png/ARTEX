@@ -10,10 +10,10 @@ from artex.domain.verification import (
     assess_finding_verification,
 )
 from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
+from artex.persistence.counterevidence import FindingTaskOwnershipError
 from artex.persistence.traffic_locks import (
     EvidenceVersionConflict,
     FindingNotFoundError,
-    FindingTaskOwnershipError,
     lock_finding_evidence_tx,
 )
 from artex.reporting.claims import require_supported_claims
