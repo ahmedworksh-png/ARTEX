@@ -440,6 +440,13 @@ class CleanRoomSessionRegistry:
         async def record_result(value: Any, _tool_context: Any) -> ToolResult:
             if not isinstance(value, dict):
                 return ToolResult.error("tool input must be an object")
+            unexpected = set(value) - {
+                "verdict", "summary", "evidence", "negative_control"
+            }
+            if unexpected:
+                return ToolResult.error(
+                    "unexpected tool input fields: " + ", ".join(sorted(unexpected))
+                )
             verdict = value.get("verdict")
             summary = value.get("summary")
             evidence = value.get("evidence")
