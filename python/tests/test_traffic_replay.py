@@ -149,7 +149,7 @@ def test_replay_captured_rejects_missing_owner_invalid_urls_and_naive_time(tmp_p
     _database(path)
     store = ReplayCapturedStore(path)
 
-    with pytest.raises(ValueError, match="ret​est owner"):
+    with pytest.raises(ValueError, match="retest owner"):
         store.replay_captured("GET", "https://api.example.test/a", " ", _since())
     with pytest.raises(ValueError, match="usable HTTP URL"):
         store.replay_captured("GET", "javascript:alert(1)", "retest-51", _since())
@@ -175,6 +175,32 @@ def test_replay_captured_never_creates_a_missing_index(tmp_path):
             _since(),
         )
     assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_async_replay_probe_uses_same_owner_and_timestamp_rules(tmp_path):
+    path = tmp_path / "traffic.db"
+    _database(path)
+    _insert(
+        path,
+        [
+            ("same-owner", 120, "POST", "https://api.example.test/orders/7", "retest-51", 0),
+        ],
+    )
+
+    store = ReplayCapturedStore(path)
+    assert await store.probe(
+        "POST",
+        "https://api.example.test/orders/7",
+        "retest-51",
+        _since(),
+    )
+    assert not await store.probe(
+        "POST",
+        "https://api.example.test/orders/7",
+        "retest-52",
+        _since(),
+    )
 
 
 def test_replay_captured_opens_database_read_only(tmp_path):
