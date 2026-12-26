@@ -1,7 +1,7 @@
 # Python evidence storage, export and verification
 
 This document covers the current Python evidence slice. It is not a claim that
-ARTEX's MITM proxy, traffic replay or complete evidence lifecycle has migrated.
+ARTEX's MITM proxy, traffic replay or complete server lifecycle has migrated.
 
 ## Content-addressed body storage
 
@@ -11,12 +11,14 @@ ARTEX's MITM proxy, traffic replay or complete evidence lifecycle has migrated.
 
 Writes are staged, length/hash checked, flushed and fsynced before atomic
 publication. Existing blobs are verified before reuse. Reads re-check both
-length and digest before returning a stream. `copy_snapshots` creates verified
-portable copies for exports.
+length and digest before returning a stream. Snapshot body copies are real
+copies, never links into a disposable source store.
 
-Garbage collection is deliberately not autonomous. Its caller must supply a
-transactionally consistent set of referenced hashes under the same evidence
-lock as writers. The grace cutoff protects recent/in-flight writes.
+The persistence collector holds the global evidence advisory transaction lock,
+marks snapshots that have no binding, deletes still-unreferenced snapshot rows
+after a 24-hour grace period, then enumerates the remaining body hashes and
+removes old unreferenced files/staging files. This ordering prevents a concurrent
+binding, export or restore from racing the filesystem cleanup.
 
 ## Secret headers
 
@@ -37,16 +39,67 @@ traffic request/response headers, rewrite/tamper config, proxy pool addresses,
 and selected secret settings. This is an explicit list and must be extended
 when upstream adds a secret-bearing column.
 
-## Binding reads and ZIP export
+## Capture preparation and binding lifecycle
 
-`FindingTrafficStore.get(id)` reads a finding's evidence versions and ordered
-traffic bindings while holding the same PostgreSQL transaction advisory lock
-used by the evidence lifecycle. Request and response headers are decrypted
-before use. Missing/wrong keys cause a closed failure; ciphertext is never
-returned as if it were a header.
+`TrafficEvidencePreparer` validates that every capture exchange belongs to the
+finding's task. The unowned-exchange path is available only when explicitly
+enabled and the capture is complete and has no owner. It then reads the recorded
+request/response heads and bodies, verifies the original hashes and exact
+lengths while writing blobs, computes the Go-compatible snapshot identity,
+and adds rewrite-rule provenance only after the source exchange has been read.
+
+`FindingTrafficStore.bind_refs` checks the finding owner/version before capture
+preparation and re-checks both owner and expected version plus task archive state
+before inserting the evidence. A race may leave an orphan content-addressed body;
+it is not attached to the finding and is removed by the grace-period collector.
+
+`add_bindings` and `edit_binding` implement binding insertion, note/role edits,
+deletion and exact reordering. They take the global evidence lock, lock the task
+against archive/restore/delete transitions, lock the finding row, and enforce
+optimistic `evidence_version`. Evidence version increments only when a binding
+is actually added or changed. Adding explicit proof/verification or withdrawing
+proof invokes goal revalidation in the same transaction.
+
+The goal revalidator checks the entire proof universe for candidate met goals:
+finding triage status, explicit proof versus supporting fallback, host binding
+against task assets, recorded activity provenance for observed facts, verified
+capability facts, and the optional traffic-backed decoy checker. Goals are only
+re-opened when no eligible proof remains. The caller can register a decoy checker
+through `Database.set_decoy_traffic_checker`.
+
+`bind_better_refs` is the duplicate-report path. It checks suspected decoys,
+locks the task/finding, prepares and attaches the captured traffic, revalidates
+goals where required, then evaluates whether the new exchanges add a real proof
+or a distinct baseline control. It refuses to merge text for closed findings,
+unanswered exchanges, callback acknowledgements, unrelated hosts, repeated
+proof requests, or invalid CORS evidence. When proof materially improves, the
+existing evidence is preserved and the new report is appended; the finding's
+`evidence` and graph `payload.evidence.poc` update in the same transaction.
+The finding's triage, severity and verification state are not changed by this
+merge. A previously written report naturally becomes stale because the evidence
+version has changed.
+
+## Reading, installing and exporting bindings
+
+`FindingTrafficStore.get` and `get_binding` read the finding's evidence versions
+and ordered traffic bindings under the PostgreSQL transaction advisory lock.
+Request and response headers are decrypted before use. Missing/wrong keys cause
+a closed failure; ciphertext is never returned as if it were a header.
+
+`open_binding_body` resolves metadata under the evidence lock and releases the
+transaction before it opens/streams the content-addressed body. The 24-hour GC
+grace and immutable blob identity avoid holding a process-wide DB lock for a
+slow download.
+
+`install_snapshots` verifies each archived snapshot identity, copies and
+verifies request/response blobs into the live store while holding the evidence
+lock, then calls the metadata restore callback inside the same SQL transaction.
+The callback must use the supplied connection and must not acquire another
+evidence advisory lock. If metadata restore fails, copied but unreferenced blobs
+remain harmless until the grace-period collector removes them.
 
 `stage_findings_export` freezes finding metadata and copies all referenced body
-blobs while that lock is held. `export_findings_zip` then builds the ZIP from
+blobs while the lock is held. `export_findings_zip` then builds the ZIP from
 the staged immutable copy. Markdown contains metadata and relative links, not
 Authorization/Cookie header values; the dedicated `.http` and `.bin` files
 carry the traffic evidence.
@@ -61,12 +114,18 @@ The ZIP layout for each binding is:
 The writer validates the resulting archive by reading entries and checking
 CRC. File-based output is exclusive-create and owner-only (0600).
 
-## Snapshot identity
+## Snapshot identity and CORS proof
 
 `traffic_snapshot_id` mirrors the ordered Go JSON struct encoding before
 SHA-256: it cleans NUL/invalid UTF-8 text, clears the generated ID and creation
-time, and excludes rewrite provenance. Golden hashes are tested against a
-small Go program using `encoding/json` and `sha256.Sum256`.
+time, and excludes rewrite provenance. Golden hashes are tested against a Go
+program using `encoding/json` and `sha256.Sum256`.
+
+The CORS proof validator ports Fetch-style serialized-origin validation,
+strict raw-header parsing, duplicate-header rejection, exact ACAO matching,
+and the wildcard-with-credentials rejection. The better-proof path applies this
+validator only to CORS findings; a CORS report without valid request Origin and
+response ACAO is not accepted as a qualifying proof.
 
 ## Offline verifier
 
@@ -103,9 +162,10 @@ The JSON result is safe for automation and does not include header/body content.
 
 ## Remaining evidence work
 
-This slice does not yet port capture-time snapshot insertion, request/response
-rewrite processing, binding add/update/remove and evidence-version mutations,
-reference-aware deletion/GC transactions, the MITM proxy, traffic replay, or
-the full upstream export/verification command lifecycle. Do not run garbage
-collection unless the caller coordinates DB reference enumeration and the
-evidence lock correctly.
+The Python evidence core now covers content-addressed body storage, encrypted
+headers, task ownership checks, binding mutations, goal revalidation,
+better-proof merging, snapshot install/export, body reads, retention cleanup,
+and offline archive verification. It does not yet replace the live Go traffic
+capture store, the MITM proxy, request/response rewrite engine, traffic replay,
+or the API/server lifecycle that exposes these operations to the UI. Those
+remain separate parity and integration gates.
