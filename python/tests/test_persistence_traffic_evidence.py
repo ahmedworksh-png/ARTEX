@@ -255,8 +255,27 @@ async def test_export_findings_zip_contains_frozen_report_and_verified_raw_bodie
     source.write_body(request_body, len(request_body), request_hash)
     source.write_body(response_body, len(response_body), response_hash)
 
+    from types import SimpleNamespace
+
+    finding = SimpleNamespace(
+        id=7,
+        name="BOLA",
+        severity="high",
+        vulnclass="cwe-639",
+        summary="A user can access another user's order.",
+        status="confirmed",
+        report_state="submitted",
+        task_description="Order isolation test",
+        created_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        evidence="Reproduced with separate sessions.",
+        poe_level=3,
+        verification_status="verified",
+        verification_note="Reproduced twice.",
+        confidence_rationale="The victim order was returned to the attacker.",
+        counterevidence="A control request was denied.",
+    )
     raw = await FindingTrafficStore(FakeDatabase(connection, box)).export_findings_zip(
-        [{"id": 7, "name": "BOLA", "severity": "high", "vulnclass": "cwe-639"}],
+        [finding],
         source,
         str(tmp_path / "export"),
         datetime(2026, 12, 26, 13, 0, tzinfo=timezone.utc),
@@ -271,4 +290,6 @@ async def test_export_findings_zip_contains_frozen_report_and_verified_raw_bodie
         assert archive.testzip() is None
         markdown = archive.read("high_BOLA_7.md").decode("utf-8")
         assert "The bound response disclosed another account's record." in markdown
-        assert "Authorization: Bearer token" in markdown
+        assert "Authorization: Bearer token" not in markdown
+        request_http = archive.read("evidence/7/81/request.http")
+        assert b"Authorization: Bearer token" in request_http
