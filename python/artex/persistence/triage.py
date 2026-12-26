@@ -252,16 +252,22 @@ async def set_finding_statuses_with_notify(
             FINDING_EVIDENCE_LOCK_KEY,
         )
         results = []
+        changed_ids = []
         for finding_id in ids:
-            results.append(
-                await _status_one_tx(
-                    connection,
-                    database,
-                    finding_id,
-                    status,
-                    scopes,
-                )
+            result = await _status_one_tx(
+                connection,
+                database,
+                finding_id,
+                status,
+                scopes,
             )
+            results.append(result)
+            if result.changed:
+                changed_ids.append(finding_id)
+        if changed_ids:
+            from artex.persistence.lessons import sync_lessons_for_findings_tx
+
+            await sync_lessons_for_findings_tx(connection, changed_ids)
         return tuple(results)
 
 
