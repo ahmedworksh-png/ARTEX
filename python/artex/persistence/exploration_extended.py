@@ -219,6 +219,24 @@ def _inherited_intent_terminal(state: str) -> bool:
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
+    async def append_finding_counterevidence_for_task(
+        self,
+        task_id: int,
+        finding_id: int,
+        note: str,
+    ) -> bool:
+        """Append a non-duplicate counterevidence note for the owning task."""
+        from artex.persistence.counterevidence import (
+            append_finding_counterevidence_for_task,
+        )
+
+        return await append_finding_counterevidence_for_task(
+            self.database,
+            task_id,
+            finding_id,
+            note,
+        )
+
     async def record_finding(
         self,
         item: Any,
