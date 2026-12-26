@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from artex.tools.contracts import Tool, ToolRegistry, ToolResult
+from artex.authorization.permission import PermissionDecision
+from artex.tools.contracts import BuiltTool, Tool, ToolRegistry, ToolResult, ToolSpec
 
 CLEAN_ROOM_TOOLS = frozenset({
     "get_finding_retest_context", "record_finding_retest_result",
@@ -404,6 +405,113 @@ class CleanRoomSessionRegistry:
     def unregister(self, conversation_id: int) -> CleanRoomRun | None:
         with self._lock:
             return self._runs.pop(conversation_id, None)
+
+    def bind_retest_tools(
+        self,
+        conversation_id: int,
+        tools: ToolRegistry,
+        retest_store: Any,
+        blob_store: Any,
+        *,
+        browser_mcp_name: str,
+        traffic_store: Any = None,
+    ) -> ToolRegistry:
+        """Bind the two retest tools to this active conversation, not agent input."""
+        run = self.get(conversation_id)
+        if run is None:
+            raise PermissionError("this clean-room session is not running")
+
+        filtered = run.filter_tools(tools, browser_mcp_name=browser_mcp_name)
+
+        async def read_context(_value: Any, _tool_context: Any) -> ToolResult:
+            try:
+                result = await self.context_for_conversation(
+                    conversation_id,
+                    retest_store,
+                    blob_store,
+                    traffic_store=traffic_store,
+                )
+            except Exception as exc:
+                return ToolResult.error(str(exc))
+            return ToolResult.text(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+
+        async def record_result(value: Any, _tool_context: Any) -> ToolResult:
+            if not isinstance(value, dict):
+                return ToolResult.error("tool input must be an object")
+            verdict = value.get("verdict")
+            summary = value.get("summary")
+            evidence = value.get("evidence")
+            negative_control = value.get("negative_control", "")
+            if not isinstance(verdict, str) or not isinstance(summary, str) or not isinstance(evidence, str):
+                return ToolResult.error("verdict, summary and evidence must be strings")
+            if not isinstance(negative_control, str):
+                return ToolResult.error("negative_control must be a string")
+            if len(negative_control) > 4000:
+                return ToolResult.error("negative_control exceeds maximum length of 4000 characters")
+            try:
+                await retest_store.record_result(
+                    conversation_id,
+                    verdict,
+                    summary,
+                    evidence,
+                    negative_control,
+                )
+            except Exception as exc:
+                return ToolResult.error(str(exc))
+            return ToolResult.text(json.dumps({
+                "saved": True,
+                "verdict": verdict,
+                "negative_control_recorded": bool(negative_control.strip()),
+            }, ensure_ascii=False, separators=(",", ":")))
+
+        filtered.add(BuiltTool(ToolSpec(
+            name="get_finding_retest_context",
+            description=(
+                "Read the evidence snapshot, retest status, supplementary notes and "
+                "current task constraints associated with the current retest session. "
+                "No parameters; only the current session can be read."
+            ),
+            schema={"type": "object", "properties": {}, "additionalProperties": False},
+            run=read_context,
+            read_only=lambda _value: True,
+            concurrency_safe=lambda _value: True,
+            permissions=lambda _value, _context: PermissionDecision.allowed(),
+        )))
+        filtered.add(BuiltTool(ToolSpec(
+            name="record_finding_retest_result",
+            description=(
+                "Save the single conclusion for the current retest session. Evidence "
+                "from the actual check is required. A reproduced or fixed verdict "
+                "requires an equivalent negative_control; use inconclusive if no "
+                "control could be run. The original finding status and report stay unchanged."
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["reproduced", "fixed", "inconclusive"],
+                    },
+                    "summary": {"type": "string", "description": "summary of this retest conclusion"},
+                    "evidence": {
+                        "type": "string",
+                        "description": "actual steps, observations, comparisons and basis for the conclusion",
+                    },
+                    "negative_control": {
+                        "type": "string",
+                        "maxLength": 4000,
+                        "description": "equivalent benign or baseline request/command and its observed output",
+                    },
+                },
+                "required": ["verdict", "summary", "evidence"],
+                "additionalProperties": False,
+            },
+            run=record_result,
+            read_only=lambda _value: False,
+            concurrency_safe=lambda _value: False,
+            permissions=lambda _value, _context: PermissionDecision.allowed(),
+        )))
+        return filtered
 
     async def context_for_conversation(
         self,
