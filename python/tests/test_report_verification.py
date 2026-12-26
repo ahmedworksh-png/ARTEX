@@ -782,7 +782,9 @@ async def test_postgres_report_write_reserves_clean_room_on_exact_proof_version(
         assert finding["evidence_version"] == evidence_version
         assert finding["poe_level"] == 3
         assert finding["verification_status"] == "unverified"
-        assert "separate session" in finding["verification_note"]
+        assert "clean-room retest" in finding["verification_note"]
+        assert "did not confirm the finding" in finding["verification_note"]
+        assert finding["verification_status"] == "unverified"
         assert retest["finding_id"] == finding_id
         assert retest["conversation_id"] == conversation_id
         assert retest["status"] == "completed"
