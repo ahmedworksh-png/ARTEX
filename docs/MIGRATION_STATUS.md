@@ -27,13 +27,19 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 16. `e23697af` — exclusive-descendant CancelIntent graph deletion with protected/shared-node preservation and exactly-once daily token-meter rollup; PostgreSQL graph-cancellation integration coverage added in the follow-up commit.
 17. `2124aa90` — task egress grant resolution and company egress snapshots restricted to operator-approved rules, with real PostgreSQL freeze semantics tests.
 18. `9ec32ee9` — live direct-source relation lookup, task ownership lookup, and source-aware node reads with terminal-intent-only inheritance. A PostgreSQL 16 integration test covers direct-source resolution and active-intent filtering.
-19. `TBD` — durable ActivityOutbox enqueue/replay, detail preservation, row-lock deduplication, savepoint retry and bounded drop after five attempts.
+19. `f57ff18a` — durable ActivityOutbox enqueue/replay, detail preservation, row-lock deduplication, savepoint retry and bounded drop after five attempts.
+20. `a3a2e189` — preserve original activity timestamps and source-task provenance during outbox replay.
+21. `12e6f459` — typed finding workflow rules: separate triage/report/verification states, severity normalization, name derivation, POE bounds and report staleness.
+22. `ef5380a1` — initial async PostgreSQL FindingStore: insert/read, verification state, report evidence version, report-stage batch writes and transactional node-payload mirroring.
+23. `e0d1d9d0` — correct the JSONB integration assertion to support asyncpg's decoded and text forms.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51930008954` passed 109 tests, Python compilation, PostgreSQL 16 schema plus 49 migrations/restart, and wheel packaging. CI for scheduled-frontier and operator-goal work is pending.
+- GitHub Actions run `51937195115` for `e0d1d9d0` completed successfully: 179 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
+- GitHub Actions run `51934739317` for `12e6f459` completed successfully.
+- Ruff and mypy remain configured but have not been run as part of CI.
 - Python bytecode compilation passed.
 - GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
@@ -44,7 +50,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations now also include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads.
+- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads. An initial `FindingStore` now handles finding insert/detail reads, verification, report-version stamping, report-stage batch transitions and atomic node-payload mirrors; list filters are being added, while triage side effects, deletion/evidence locks, asset/company scopes, reports/traffic binding lifecycle, retests and exports remain unported.
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.

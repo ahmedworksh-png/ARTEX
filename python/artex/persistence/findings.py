@@ -44,6 +44,27 @@ COALESCE(f.verification_note,'') AS verification_note,f.counterevidence,f.confid
 (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) AS traffic_count,
 COALESCE(f.report,'') AS report FROM findings f LEFT JOIN tasks t ON f.task_id=t.id"""
 
+@dataclass(frozen=True, slots=True)
+class FindingFilter:
+    """Filters supported by the global list, excluding unresolved asset/company scopes."""
+    severity: str = ""
+    status: str = ""
+    report_state: str = ""
+    verification_status: str = ""
+    vulnclass: str = ""
+    task_id: str | int = ""
+    query: str = ""
+    sort: str = "time"
+
+
+@dataclass(frozen=True, slots=True)
+class FindingPage:
+    items: tuple[FindingRecord, ...]
+    total: int
+    page: int
+    page_size: int
+
+
 class FindingStore:
     """Task-aware finding repository. Triage side effects are deliberately not bypassed."""
     def __init__(self,database:Any)->None: self.database=database
@@ -136,6 +157,118 @@ class FindingStore:
             meta=FindingMeta(int(r[1]),str(r[2]),_decode_ids(r[3]),int(r[4]))
             out[int(r[0])]=FindingQuality(meta,int(r[5]),str(r[6]),str(r[7]),str(r[8]),str(r[9]),str(r[12]),int(r[10]),int(r[11]))
         return out
+
+
+    async def list_page(self, filters: FindingFilter | None = None, *, page: int = 1,
+                        page_size: int = 20) -> FindingPage:
+        """List one page with exact count and stable ordering."""
+        selected = filters or FindingFilter()
+        page = page if isinstance(page, int) and not isinstance(page, bool) and page > 0 else 1
+        page_size = page_size if isinstance(page_size, int) and not isinstance(page_size, bool) and page_size > 0 else 20
+        where, args = _finding_where(selected)
+        order = _finding_order(selected.sort)
+        async with self.database.acquire() as connection:
+            total = int(await connection.fetchval(
+                "SELECT count(*) FROM findings f LEFT JOIN tasks t ON f.task_id=t.id" + where,
+                *args,
+            ) or 0)
+            if total == 0 or page > (total - 1) // page_size + 1:
+                return FindingPage((), total, page, page_size)
+            rows = await connection.fetch(
+                _SELECT + where + f" ORDER BY {order} LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}",
+                *args, page_size, (page - 1) * page_size,
+            )
+        return FindingPage(tuple(_record(row) for row in rows), total, page, page_size)
+
+    async def list_filtered(self, filters: FindingFilter | None = None, *,
+                            limit: int = 500) -> tuple[FindingRecord, ...]:
+        """List matching findings without a separate count query."""
+        selected = filters or FindingFilter()
+        limit = limit if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else 500
+        where, args = _finding_where(selected)
+        order = _finding_order(selected.sort)
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                _SELECT + where + f" ORDER BY {order} LIMIT ${len(args) + 1}",
+                *args, limit,
+            )
+        return tuple(_record(row) for row in rows)
+
+
+_NORMALIZED_FINDING_SEVERITY = (
+    "lower(regexp_replace(f.severity, '^[[:space:]]+|[[:space:]]+$', '', 'g'))"
+)
+
+
+def _finding_order(sort: str) -> str:
+    if sort == "severity":
+        return (
+            f"CASE {_NORMALIZED_FINDING_SEVERITY} "
+            "WHEN 'critical' THEN 4 WHEN 'high' THEN 3 "
+            "WHEN 'medium' THEN 2 WHEN 'moderate' THEN 2 "
+            "WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC, f.id DESC"
+        )
+    return "f.created_at DESC, f.id DESC"
+
+
+def _finding_where(filters: FindingFilter) -> tuple[str, tuple[object, ...]]:
+    """Build safe SQL for filters that do not require asset-tree resolution."""
+    conditions: list[str] = []
+    args: list[object] = []
+
+    def equal(column: str, value: str) -> None:
+        if value:
+            args.append(value)
+            conditions.append("f." + column + " = $" + str(len(args)))
+
+    if filters.severity:
+        value = normalize_severity(filters.severity)
+        if value:
+            args.append(value)
+            conditions.append(
+                "CASE " + _NORMALIZED_FINDING_SEVERITY +
+                " WHEN 'moderate' THEN 'medium' ELSE " +
+                _NORMALIZED_FINDING_SEVERITY + " END = $" + str(len(args))
+            )
+        else:
+            conditions.append("FALSE")
+
+    equal("status", filters.status)
+    equal("report_state", filters.report_state)
+    equal("verification_status", filters.verification_status)
+    equal("vulnclass", filters.vulnclass)
+
+    task_id = filters.task_id
+    if task_id == "__unassigned__":
+        conditions.append("(f.task_id IS NULL OR t.id IS NULL)")
+    else:
+        parsed_task = 0
+        if isinstance(task_id, int) and not isinstance(task_id, bool):
+            parsed_task = task_id
+        elif isinstance(task_id, str):
+            digits = task_id[1:] if task_id[:1] in {"+", "-"} else task_id
+            if digits and all("0" <= char <= "9" for char in digits):
+                parsed_task = int(task_id)
+        if parsed_task > 0:
+            args.append(parsed_task)
+            conditions.append("f.task_id = $" + str(len(args)))
+
+    query = filters.query.strip()
+    if query:
+        # Keep user-supplied LIKE metacharacters literal.
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        args.append("%" + escaped + "%")
+        placeholder = "$" + str(len(args))
+        escape_clause = " ESCAPE E'\\\\'"
+        conditions.append(
+            "(COALESCE(f.name,'') ILIKE " + placeholder + escape_clause + " OR "
+            "f.vulnclass ILIKE " + placeholder + escape_clause + " OR "
+            "f.summary ILIKE " + placeholder + escape_clause + " OR "
+            "f.evidence ILIKE " + placeholder + escape_clause + " OR "
+            "COALESCE(f.report,'') ILIKE " + placeholder + escape_clause + ")"
+        )
+    return (" WHERE " + " AND ".join(conditions) if conditions else ""), tuple(args)
+
 
 async def _mirror(c:Any,node_id:int,key:str,value:str)->None:
     await c.execute("UPDATE exploration_nodes SET payload=jsonb_set(payload,ARRAY[$2]::text[],to_jsonb($3::text),true) WHERE id=$1",node_id,key,value)

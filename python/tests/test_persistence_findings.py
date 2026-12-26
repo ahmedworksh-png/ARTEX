@@ -53,3 +53,79 @@ async def test_postgres_finding_store_round_trip_and_state_separation():
             if tid: await c.execute("DELETE FROM tasks WHERE id=$1",tid)
             if eid: await c.execute("DELETE FROM explorations WHERE id=$1",eid)
         await db.close()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_finding_list_filters_search_and_pagination():
+    from artex.persistence.findings import FindingFilter
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+
+    db = await Database.open(dsn, min_size=1, max_size=4)
+    eid = tid = 0
+    finding_ids: list[int] = []
+    try:
+        eid = await db.create_exploration("finding-list-test", "filtered paging")
+        async with db.acquire() as c:
+            tid = int(await c.fetchval(
+                """INSERT INTO tasks(name,description,goal,exploration_id)
+                   VALUES ('finding list task','list description','list goal',$1)
+                   RETURNING id""", eid
+            ))
+        store = db.finding_store()
+        cases = [
+            ("IDOR", "high", "literal needle%_exact marker", "finding-one"),
+            ("XSS", "critical", "needleABexact decoy", "finding-two"),
+            ("SQLi", " Moderate ", "ordinary third record", "finding-three"),
+        ]
+        for vulnclass, severity, summary, label in cases:
+            node_id = await db.exploration(eid).add_node(
+                "finding", {"summary": summary}, 10, "confirmed", "worker"
+            )
+            finding_id = await store.add_finding(
+                tid, node_id, vulnclass, label, severity, summary, "proof", "worker"
+            )
+            finding_ids.append(finding_id)
+        # Make the human disposition independent for filter coverage.
+        async with db.acquire() as c:
+            await c.execute("UPDATE findings SET status='confirmed' WHERE id=$1", finding_ids[0])
+            await c.execute("UPDATE findings SET status='pending' WHERE id=$1", finding_ids[1])
+            await c.execute("UPDATE findings SET report_state='submitted' WHERE id=$1", finding_ids[2])
+
+        exact = await store.list_page(FindingFilter(query="needle%_exact"))
+        assert exact.total == 1
+        assert [item.id for item in exact.items] == [finding_ids[0]]
+
+        severity = await store.list_page(FindingFilter(severity="medium"))
+        assert severity.total == 1 and severity.items[0].id == finding_ids[2]
+
+        combined = await store.list_page(FindingFilter(
+            status="confirmed", vulnclass="IDOR", task_id=tid
+        ))
+        assert combined.total == 1 and combined.items[0].id == finding_ids[0]
+
+        ranked = await store.list_page(FindingFilter(sort="severity"), page=1, page_size=2)
+        assert ranked.total == 3
+        assert [item.id for item in ranked.items] == [finding_ids[1], finding_ids[0]]
+        last = await store.list_page(FindingFilter(sort="severity"), page=2, page_size=2)
+        assert [item.id for item in last.items] == [finding_ids[2]]
+        beyond = await store.list_page(FindingFilter(), page=99, page_size=2)
+        assert beyond.total == 3 and beyond.items == ()
+
+        limited = await store.list_filtered(FindingFilter(sort="severity"), limit=2)
+        assert [item.id for item in limited] == [finding_ids[1], finding_ids[0]]
+        no_severity = await store.list_page(FindingFilter(severity="   "))
+        assert no_severity.total == 0 and no_severity.items == ()
+
+    finally:
+        async with db.acquire() as c:
+            if finding_ids:
+                await c.execute("DELETE FROM findings WHERE id = ANY($1::bigint[])", finding_ids)
+            if tid:
+                await c.execute("DELETE FROM tasks WHERE id=$1", tid)
+            if eid:
+                await c.execute("DELETE FROM explorations WHERE id=$1", eid)
+        await db.close()
