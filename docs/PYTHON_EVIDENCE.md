@@ -265,3 +265,16 @@ It does not yet replace the live Go traffic producer, MITM proxy, TLS/CA
 lifecycle, request/response rewrite engine, OS-level sandbox/egress enforcement,
 or the API/server lifecycle that exposes these operations to the UI. Those
 remain separate parity and integration gates.
+
+
+## Goal proof, decomposition and task coverage scope
+
+`GoalProofService` is the fail-closed Python goal-closing path. It resolves goal/evidence node IDs only inside the task's exploration. A fact must have `confidence=observed`, a recognized provenance/source pairing and a matching recorded activity in that exploration. Tool-output facts must quote every non-empty evidence line from one authoritative `tool_result` activity; target-response rows, OOB callbacks and DNSLog callbacks are excluded. Operator-input facts must map to a recorded human turn and keep their summary inside the quoted input. Findings require the existing server-side proof-traffic verifier and its evidence-version fence. The service refuses operator-waived goals, invalidated findings and capability goals supported only by low/informational or negative evidence. On success it writes the `proves` edge and marks the goal met through the exploration store's atomic fenced operation. It reports whether all local goals are settled; it does not complete the whole task or dispatch workers.
+
+`create_prove_goal_tool` exposes this service through the Norma `ToolRegistry` as a write/non-concurrent tool. Its default permission decision asks for approval unless the host runtime injects its policy.
+
+`GoalsDecomposer` uses structured `set_goals` and `set_constraints` tools, and retries exactly once when the provider returns no persisted structured goal. The task-bound `GoalsDecomposer.for_task()` reads the live task's exploration, goal and description; `decompose_task()` uses those persisted fields. The shared harness now supports both normalized streaming and `Provider.complete()` execution with the same tool loop and usage accounting.
+
+`TaskScopeStore` records agent-requested coverage scope only. It normalizes root domains using the bundled Public Suffix List snapshot, retains explicitly named subdomains, canonicalizes IP/CIDR and validates company/ICP/keyword/app values. It marks expansion relative to declared (non-auto) scope and deduplicates on the task-scope uniqueness key. Agent writes always remain `source='agent'` and `approved_by_operator=false`; this path does not add `task_scope_egress` rows or grant network permission. `add_task_scope` is exposed by the decomposer only when the host runtime supplies both an AssetStore-backed writer and a guard that rejects platform-owned sandbox-proxy/ADB endpoints. Operator approval and actual egress enforcement remain separate responsibilities.
+
+The decomposer and proof APIs are initial agent building blocks, not a port of the complete ARTEX Planner, Worker scheduler, Goals orchestration or MainAgent lifecycle. The Python runtime still lacks the full server dispatch path and end-to-end application wiring.
