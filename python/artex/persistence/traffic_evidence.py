@@ -47,6 +47,13 @@ class TrafficEvidenceSnapshot:
     rewrite_rule_ids: tuple[int, ...] = ()
 
 
+    def normalize(self) -> "TrafficEvidenceSnapshot":
+        """Return the Go-compatible normalized form used before snapshot hashing."""
+        from artex.evidence.snapshot import normalize_snapshot
+
+        return normalize_snapshot(self)
+
+
 @dataclass(frozen=True, slots=True)
 class FindingTrafficBinding:
     id: int
