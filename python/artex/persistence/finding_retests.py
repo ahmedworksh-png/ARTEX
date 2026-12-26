@@ -290,19 +290,19 @@ class FindingRetestStore:
                 """,
                 finding_id,
             )
-            if clean_room is not None:
-                current_version = int(_value(source, "evidence_version", 0) or 0)
-                if current_version != clean_room.evidence_version:
-                    raise FindingRetestError(
-                        "finding evidence changed before clean-room retest reservation"
-                    )
-
             if active is not None:
                 return CreateFindingRetestResult(
                     retest=_retest(active),
                     conversation=None,
                     created=False,
                 )
+
+            if clean_room is not None:
+                current_version = int(_value(source, "evidence_version", 0) or 0)
+                if current_version != clean_room.evidence_version:
+                    raise FindingRetestError(
+                        "finding evidence changed before clean-room retest reservation"
+                    )
 
             title = _truncate_runes(str(_value(source, "title", "") or "Uncategorized"), 100)
             snapshot = _decode_json(_value(source, "snapshot", {}))
@@ -371,6 +371,20 @@ class FindingRetestStore:
                 conversation=_conversation(conversation),
                 created=True,
             )
+
+    async def create_clean_room(
+        self,
+        finding_id: int,
+        record: CleanRoomRecord,
+    ) -> CreateFindingRetestResult:
+        """Reserve an isolated clean-room retest pinned to the checked evidence version."""
+        if not isinstance(record, CleanRoomRecord):
+            raise TypeError("record must be CleanRoomRecord")
+        return await self.create(
+            finding_id,
+            CLEAN_ROOM_NOTES,
+            clean_room=record,
+        )
 
     async def list_for_finding(self, finding_id: int) -> tuple[FindingRetest, ...]:
         if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
@@ -641,8 +655,257 @@ class FindingRetestStore:
 
                 await sync_lessons_for_findings_tx(connection, (finding_id,))
 
-    async def recover_interrupted(self) -> int:
+    async def clean_room_runs(
+        self,
+        finding_id: int,
+    ) -> tuple[CleanRoomRun, ...]:
+        """Return clean-room history, newest first."""
+        if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
+            raise ValueError("finding_id must be a positive integer")
         async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT id,status,snapshot->'clean_room' AS clean_room
+                FROM finding_retests
+                WHERE finding_id=$1
+                  AND jsonb_typeof(snapshot->'clean_room')='object'
+                ORDER BY id DESC
+                """,
+                finding_id,
+            )
+        result = []
+        for row in rows:
+            raw = _decode_json(_value(row, "clean_room", {}))
+            if not isinstance(raw, dict):
+                raise ValueError("clean-room snapshot record is invalid")
+            try:
+                quotes = raw.get("quotes", [])
+                if not isinstance(quotes, list) or any(not isinstance(q, str) for q in quotes):
+                    raise ValueError("clean-room quotes must be strings")
+                record = CleanRoomRecord(
+                    evidence_version=int(raw["evidence_version"]),
+                    poe_level=int(raw["poe_level"]),
+                    quotes=tuple(quotes),
+                    outcome=str(raw.get("outcome", "") or ""),
+                )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"clean-room snapshot record is invalid: {exc}") from exc
+            result.append(
+                CleanRoomRun(
+                    retest_id=int(_value(row, "id", 0)),
+                    status=str(_value(row, "status", "") or ""),
+                    record=record,
+                )
+            )
+        return tuple(result)
+
+    async def supersede_clean_room(self, finding_id: int) -> int:
+        """Prevent unsettled clean-room runs from promoting after a later report."""
+        if isinstance(finding_id, bool) or not isinstance(finding_id, int) or finding_id <= 0:
+            raise ValueError("finding_id must be a positive integer")
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            status = await connection.execute(
+                """
+                UPDATE finding_retests
+                SET snapshot=jsonb_set(
+                    snapshot,
+                    '{clean_room,outcome}',
+                    to_jsonb($2::text)
+                )
+                WHERE finding_id=$1
+                  AND jsonb_typeof(snapshot->'clean_room')='object'
+                  AND COALESCE(snapshot->'clean_room'->>'outcome','')=''
+                """,
+                finding_id,
+                CLEAN_ROOM_SUPERSEDED,
+            )
+        return _affected_rows(status)
+
+    async def settle_clean_room(
+        self,
+        retest_id: int,
+        passed: bool,
+        detail: str = "",
+    ) -> bool:
+        """Settle one completed clean-room run against its original evidence version."""
+        if isinstance(retest_id, bool) or not isinstance(retest_id, int) or retest_id <= 0:
+            raise ValueError("retest_id must be a positive integer")
+        if not isinstance(passed, bool) or not isinstance(detail, str):
+            raise TypeError("passed must be boolean and detail must be a string")
+
+        from artex.domain.findings import (
+            FINDING_FIXED,
+            FINDING_RESOLVED,
+            FINDING_DUPLICATE,
+            FINDING_FALSE_POSITIVE,
+            FINDING_IGNORED,
+        )
+
+        invalidating_or_closed = {
+            FINDING_FIXED,
+            FINDING_RESOLVED,
+            FINDING_DUPLICATE,
+            FINDING_FALSE_POSITIVE,
+            FINDING_IGNORED,
+        }
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            owner = await connection.fetchrow(
+                "SELECT finding_id FROM finding_retests WHERE id=$1",
+                retest_id,
+            )
+            if owner is None:
+                return False
+            finding_id = int(_value(owner, "finding_id", 0))
+            try:
+                await lock_finding_evidence_tx(connection, finding_id, None)
+            except FindingNotFoundError:
+                return False
+
+            retest = await connection.fetchrow(
+                """
+                SELECT status,snapshot->'clean_room' AS clean_room
+                FROM finding_retests
+                WHERE id=$1
+                FOR UPDATE
+                """,
+                retest_id,
+            )
+            if retest is None:
+                return False
+            status = str(_value(retest, "status", "") or "")
+            if status in RETEST_ACTIVE_STATUSES:
+                raise FindingRetestError("the clean-room retest has not ended")
+            raw = _decode_json(_value(retest, "clean_room"))
+            if not isinstance(raw, dict):
+                raise FindingRetestError("the retest is not a clean-room run")
+            prior_outcome = str(raw.get("outcome", "") or "")
+            if prior_outcome:
+                return False
+            try:
+                record = CleanRoomRecord(
+                    evidence_version=int(raw["evidence_version"]),
+                    poe_level=int(raw["poe_level"]),
+                    quotes=tuple(raw.get("quotes", [])),
+                    outcome="",
+                )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise FindingRetestError(
+                    f"clean-room snapshot record is invalid: {exc}"
+                ) from exc
+
+            finding = await connection.fetchrow(
+                """
+                SELECT evidence_version,status,verification_status
+                FROM findings
+                WHERE id=$1
+                FOR UPDATE
+                """,
+                finding_id,
+            )
+            if finding is None:
+                return False
+            current_version = int(_value(finding, "evidence_version", 0) or 0)
+            finding_status = str(_value(finding, "status", "") or "")
+            if current_version != record.evidence_version:
+                passed = False
+                detail = (
+                    "the evidence of the finding changed during the run; "
+                    "save the report again to start another"
+                )
+            elif finding_status in invalidating_or_closed:
+                passed = False
+                detail = "the finding was closed during the run"
+
+            if passed:
+                outcome = CLEAN_ROOM_PASSED
+                note = f"confirmed by clean-room retest #{retest_id}"
+                if detail.strip():
+                    note += " (" + _truncate_runes(detail, RETEST_NOTE_SUMMARY_RUNES) + ")"
+                verification_status = "verified"
+            else:
+                outcome = _truncate_runes(detail, RETEST_NOTE_SUMMARY_RUNES)
+                if not outcome:
+                    outcome = "the clean-room run did not confirm the finding"
+                note = (
+                    f"clean-room retest #{retest_id} did not confirm the finding: "
+                    f"{outcome}"
+                )
+                verification_status = "unverified"
+
+            await connection.execute(
+                """
+                UPDATE finding_retests
+                SET snapshot=jsonb_set(
+                    snapshot,
+                    '{clean_room,outcome}',
+                    to_jsonb($2::text)
+                )
+                WHERE id=$1
+                """,
+                retest_id,
+                outcome,
+            )
+            update = await connection.execute(
+                """
+                UPDATE findings
+                SET verification_status=$2,
+                    verification_note=$3,
+                    poe_level=$4
+                WHERE id=$1
+                  AND verification_status='unverified'
+                """,
+                finding_id,
+                verification_status,
+                note,
+                record.poe_level,
+            )
+            return passed and _affected_rows(update) == 1
+
+    async def note_interrupted_clean_rooms(self) -> int:
+        """Attach a durable reason to stopped clean-room runs after a restart."""
+        reason = (
+            "the server restarted during the run; "
+            "save the report again to start another"
+        )
+        async with self.database.transaction() as connection:
+            rows = await connection.fetch(
+                """
+                WITH stopped AS (
+                    UPDATE finding_retests
+                    SET snapshot=jsonb_set(
+                        snapshot,
+                        '{clean_room,outcome}',
+                        to_jsonb($1::text)
+                    )
+                    WHERE status='stopped'
+                      AND jsonb_typeof(snapshot->'clean_room')='object'
+                      AND COALESCE(snapshot->'clean_room'->>'outcome','')=''
+                    RETURNING id,finding_id,snapshot->'clean_room'->>'outcome' AS outcome
+                )
+                UPDATE findings f
+                SET verification_note=
+                    'clean-room retest #'||s.id||
+                    ' did not confirm the finding: '||s.outcome
+                FROM stopped s
+                WHERE f.id=s.finding_id
+                  AND f.verification_status='unverified'
+                RETURNING s.id
+                """,
+                reason,
+            )
+        return len(rows)
+
+    async def recover_interrupted(self) -> int:
+        async with self.database.transaction() as connection:
             status = await connection.execute(
                 """
                 UPDATE finding_retests
@@ -652,7 +915,35 @@ class FindingRetestStore:
                 WHERE status IN ('pending','running')
                 """
             )
-        return _affected_rows(status)
+            await connection.fetch(
+                """
+                WITH stopped AS (
+                    UPDATE finding_retests
+                    SET snapshot=jsonb_set(
+                        snapshot,
+                        '{clean_room,outcome}',
+                        to_jsonb($1::text)
+                    )
+                    WHERE status='stopped'
+                      AND jsonb_typeof(snapshot->'clean_room')='object'
+                      AND COALESCE(snapshot->'clean_room'->>'outcome','')=''
+                    RETURNING id,finding_id,snapshot->'clean_room'->>'outcome' AS outcome
+                )
+                UPDATE findings f
+                SET verification_note=
+                    'clean-room retest #'||s.id||
+                    ' did not confirm the finding: '||s.outcome
+                FROM stopped s
+                WHERE f.id=s.finding_id
+                  AND f.verification_status='unverified'
+                RETURNING s.id
+                """,
+                (
+                    "the server restarted during the run; "
+                    "save the report again to start another"
+                ),
+            )
+            return _affected_rows(status)
 
 
 __all__ = [
