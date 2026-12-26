@@ -10,7 +10,7 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 ## Work committed
 
 1. `cf6a0fe5` — initial Python workspace, typed domain records, a conservative local scope policy, execution budget ledger, tests, and migration documentation.
-2. `fafacc2c` — initial Norma contract ports: provider-neutral LLM message/stream types, permission modes and evaluator, tool contracts and registry, JSON input validation, and agent event records.
+2. `fafacc2c` — initial Norma contract ports: provider-neutral LLM message/stream types, permission modes and evaluator, tool contracts and registry, JSON input validation, and agent event records.\n3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
 
 ## Local validation
 
@@ -24,7 +24,7 @@ The migration workspace was tested with Python 3.13.5:
 
 This is a migration foundation, not an operational ARTEX replacement. The following remain unported:
 
-- Complete Norma runtime: provider adapters, streaming harness loop, compaction, hooks, transcript persistence, MCP, memory, skills, subagents and coordinator.
+- Complete Norma runtime: Anthropic/OpenAI provider adapters, Responses API, context compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator. The basic streaming/tool/permission harness and transcript persistence now have initial Python ports.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
 - PostgreSQL schema/store parity and migrations.
 - HTTP API, authentication, SSE and frontend contract compatibility.
