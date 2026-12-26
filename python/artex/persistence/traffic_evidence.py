@@ -223,6 +223,185 @@ def _affected_rows(status: str) -> int:
         return 0
 
 
+async def _finding_traffic_tx(
+    connection: Any,
+    database: Any,
+    finding_id: int,
+) -> FindingTraffic:
+    version = await connection.fetchrow(
+        "SELECT evidence_version, report_evidence_version "
+        "FROM findings WHERE id=$1",
+        finding_id,
+    )
+    if version is None:
+        raise FindingTrafficNotFound(f"finding {finding_id} does not exist")
+    rows = await connection.fetch(
+        """
+        SELECT
+            b.id AS binding_id,
+            b.finding_id,
+            b.snapshot_id,
+            b.role,
+            b.note,
+            b.position,
+            b.created_at AS binding_created_at,
+            s.source_traffic_id,
+            s.captured_at,
+            s.url,
+            s.method,
+            s.status,
+            s.content_type,
+            s.req_head,
+            s.resp_head,
+            s.req_hash,
+            s.resp_hash,
+            s.req_len,
+            s.resp_len,
+            s.created_at AS snapshot_created_at,
+            s.rewritten,
+            s.rewrite_rule_ids
+        FROM finding_traffic_bindings AS b
+        JOIN traffic_evidence_snapshots AS s ON s.id=b.snapshot_id
+        WHERE b.finding_id=$1
+        ORDER BY b.position,b.id
+        """,
+        finding_id,
+    )
+    bindings: list[FindingTrafficBinding] = []
+    for row in rows:
+        snapshot = _snapshot(row, database.secret_box)
+        bindings.append(
+            FindingTrafficBinding(
+                id=int(_mapping_value(row, "binding_id", 0)),
+                finding_id=int(_mapping_value(row, "finding_id", finding_id)),
+                snapshot_id=str(_mapping_value(row, "snapshot_id", "")),
+                role=str(_mapping_value(row, "role", "") or ""),
+                note=str(_mapping_value(row, "note", "") or ""),
+                position=int(_mapping_value(row, "position", 0) or 0),
+                created_at=_mapping_value(row, "binding_created_at"),
+                snapshot=snapshot,
+            )
+        )
+    return FindingTraffic(
+        finding_id=finding_id,
+        version=int(_mapping_value(version, "evidence_version", 0) or 0),
+        report_version=int(
+            _mapping_value(version, "report_evidence_version", 0) or 0
+        ),
+        bindings=tuple(bindings),
+    )
+
+
+async def _insert_prepared_traffic_tx(
+    connection: Any,
+    database: Any,
+    finding_id: int,
+    prepared: Sequence[PreparedTrafficEvidence],
+) -> tuple[bool, bool]:
+    """Insert immutable snapshots and bindings. Caller owns all evidence locks."""
+    if not prepared:
+        return False, False
+    if any(not isinstance(item, PreparedTrafficEvidence) for item in prepared):
+        raise TypeError("prepared must contain PreparedTrafficEvidence values")
+    normalized_refs = normalize_traffic_refs(tuple(item.ref for item in prepared))
+    if len(normalized_refs) != len(prepared):
+        raise ValueError("prepared traffic refs must already be normalized")
+    next_position = int(
+        await connection.fetchval(
+            "SELECT COALESCE(MAX(position)+1,0) "
+            "FROM finding_traffic_bindings WHERE finding_id=$1",
+            finding_id,
+        )
+        or 0
+    )
+    changed = False
+    added_explicit_proof = False
+    for item in prepared:
+        if not valid_traffic_role(item.ref.role):
+            raise ValueError("invalid traffic role")
+        if item.ref.traffic_id != item.snapshot.source_traffic_id.strip():
+            raise ValueError(
+                "prepared reference does not match snapshot source_traffic_id"
+            )
+        snapshot = item.snapshot
+        if traffic_snapshot_id(snapshot) != snapshot.id:
+            raise ValueError("evidence snapshot metadata hash mismatch")
+        normalized = snapshot.normalize()
+        created_at = normalized.created_at
+        if created_at is None or (
+            created_at.year == 1 and created_at.month == 1
+            and created_at.day == 1
+        ):
+            normalized = replace(
+                normalized,
+                created_at=datetime.now(timezone.utc),
+            )
+        if database.secret_box is None:
+            raise SecretError("secrets at rest: key not initialized")
+        request_head = database.secret_box.seal_text(
+            TRAFFIC_REQUEST_HEAD,
+            normalized.req_head,
+        )
+        response_head = database.secret_box.seal_text(
+            TRAFFIC_RESPONSE_HEAD,
+            normalized.resp_head,
+        )
+        await connection.execute(
+            """
+            INSERT INTO traffic_evidence_snapshots
+            (id,source_traffic_id,captured_at,url,method,status,content_type,
+             req_head,resp_head,req_hash,resp_hash,req_len,resp_len,
+             created_at,rewritten,rewrite_rule_ids)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            ON CONFLICT(id) DO NOTHING
+            """,
+            normalized.id,
+            normalized.source_traffic_id,
+            normalized.captured_at,
+            normalized.url,
+            normalized.method,
+            normalized.status,
+            normalized.content_type,
+            request_head,
+            response_head,
+            normalized.req_hash,
+            normalized.resp_hash,
+            normalized.req_len,
+            normalized.resp_len,
+            normalized.created_at,
+            normalized.rewritten,
+            list(normalized.rewrite_rule_ids),
+        )
+        await connection.execute(
+            "UPDATE traffic_evidence_snapshots SET unreferenced_at=NULL WHERE id=$1",
+            normalized.id,
+        )
+        inserted = await connection.fetchval(
+            """
+            INSERT INTO finding_traffic_bindings
+                (finding_id,snapshot_id,role,note,position)
+            VALUES($1,$2,$3,$4,$5)
+            ON CONFLICT(finding_id,snapshot_id) DO NOTHING
+            RETURNING id
+            """,
+            finding_id,
+            normalized.id,
+            item.ref.role,
+            item.ref.note,
+            next_position,
+        )
+        if inserted is not None:
+            changed = True
+            next_position += 1
+            added_explicit_proof = (
+                added_explicit_proof
+                or explicit_proof_traffic_role(item.ref.role)
+            )
+    if changed:
+        await bump_finding_evidence_version_tx(connection, finding_id)
+    return changed, added_explicit_proof
+
+
 class FindingTrafficStore:
     """Read finding traffic metadata using ARTEX's evidence advisory transaction lock."""
 
@@ -294,6 +473,103 @@ class FindingTrafficStore:
             expected_task_id=actual_task_id,
             goal_revalidator=goal_revalidator,
         )
+
+    async def bind_better_refs(
+        self,
+        task_id: int,
+        finding_id: int,
+        refs: Sequence[TrafficRef],
+        preparer: Any,
+        evidence: str,
+        *,
+        expected_version: int | None = None,
+    ) -> tuple[FindingTraffic, tuple[str, ...]]:
+        """Atomically bind duplicate-report traffic and merge materially better proof."""
+        if isinstance(task_id, bool) or not isinstance(task_id, int) or task_id <= 0:
+            raise ValueError("binding for a task needs the task")
+        normalized_refs = normalize_traffic_refs(tuple(refs))
+        traffic_ids = tuple(ref.traffic_id for ref in normalized_refs)
+
+        checker = (
+            self.database.decoy_traffic_checker()
+            if hasattr(self.database, "decoy_traffic_checker")
+            else None
+        )
+        if checker is not None and traffic_ids:
+            suspected = checker(task_id, traffic_ids)
+            if inspect.isawaitable(suspected):
+                suspected = await suspected
+            if suspected:
+                raise FindingTrafficError("the traffic is suspected to come from a decoy")
+
+        prepare = getattr(preparer, "prepare", None)
+        if not callable(prepare):
+            raise TypeError("preparer must provide prepare(task_id, refs)")
+
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                FINDING_EVIDENCE_LOCK_KEY,
+            )
+            await lock_finding_evidence_tx(
+                connection,
+                finding_id,
+                expected_version,
+            )
+            owner = await connection.fetchrow(
+                "SELECT task_id FROM findings WHERE id=$1",
+                finding_id,
+            )
+            owner_task_id = int(_mapping_value(owner, "task_id", 0) or 0)
+            if owner_task_id != task_id:
+                raise FindingOwnerMismatchError(
+                    "the finding belongs to another task or has no owning task"
+                )
+
+            before = await _finding_traffic_tx(
+                connection,
+                self.database,
+                finding_id,
+            )
+            prepared = prepare(task_id, normalized_refs, allow_unowned=False)
+            if inspect.isawaitable(prepared):
+                prepared = await prepared
+            changed, added_explicit = await _insert_prepared_traffic_tx(
+                connection,
+                self.database,
+                finding_id,
+                prepared,
+            )
+            if not changed:
+                return before, ()
+
+            if added_explicit:
+                node_id = await connection.fetchval(
+                    "SELECT node_id FROM findings WHERE id=$1",
+                    finding_id,
+                )
+                if node_id is not None:
+                    await _revalidate_goals(
+                        connection,
+                        int(node_id),
+                        self.database,
+                    )
+
+            after = await _finding_traffic_tx(
+                connection,
+                self.database,
+                finding_id,
+            )
+            from artex.persistence.better_proof import improve_finding_proof_tx
+
+            better = await improve_finding_proof_tx(
+                connection,
+                finding_id,
+                before.bindings,
+                after.bindings,
+                evidence,
+            )
+            return after, better
 
     async def add_bindings(
         self,
