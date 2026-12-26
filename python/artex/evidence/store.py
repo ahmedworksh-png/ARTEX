@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
 import tempfile
 from collections.abc import Iterable
 from datetime import datetime
@@ -254,8 +253,8 @@ class EvidenceBlobStore:
             for path in root.rglob("*"):
                 if not path.is_file():
                     continue
-                if path.parent == root / "blobs" and path.name.endswith(".bin"):
-                    if path.name[:-4] in referenced_hashes:
+                if root.name == "blobs" and path.name.endswith(".bin"):
+                    if path.stem in referenced_hashes:
                         continue
                 if path.stat().st_mtime >= older_than:
                     continue
