@@ -77,6 +77,7 @@ class HarnessOptions:
     max_concurrency: int = 4
     max_tool_output_chars: int = 30_000
     untrusted_output_boundary: bool = False
+    non_streaming: bool = False
 
     def __post_init__(self) -> None:
         if self.max_turns < 0 or self.max_tokens < 0:
@@ -129,27 +130,49 @@ class AgentSession:
                     max_tokens=self.options.max_tokens,
                     temperature=self.options.temperature,
                 )
-                accumulator = StreamAccumulator()
                 turns += 1
                 remaining = self._remaining_time(started)
-                if remaining is None:
-                    async for streamed in self.provider.stream(request):
-                        async for event in self._consume_stream_event(streamed, accumulator):
-                            if event.kind is EventKind.TEXT:
-                                final_text += event.text
-                            yield event
+                if self.options.non_streaming:
+                    if remaining is None:
+                        completion = await self.provider.complete(request)
+                    else:
+                        async with asyncio.timeout(remaining):
+                            completion = await self.provider.complete(request)
+                    assistant = completion.message
+                    turn_usage = completion.usage
+                    # Emit the same observable content events as the streaming path,
+                    # while retaining the provider's assembled assistant message for
+                    # tool dispatch and transcript continuation.
+                    for block in assistant.content:
+                        if block.type is BlockType.TEXT:
+                            final_text += block.text
+                            yield AgentEvent(kind=EventKind.TEXT, text=block.text)
+                        elif block.type is BlockType.THINKING:
+                            yield AgentEvent(kind=EventKind.THINKING, text=block.thinking)
+                        elif block.type is BlockType.TOOL_USE:
+                            yield AgentEvent(kind=EventKind.TOOL_USE, tool_use=block)
                 else:
-                    async with asyncio.timeout(remaining):
+                    accumulator = StreamAccumulator()
+                    if remaining is None:
                         async for streamed in self.provider.stream(request):
                             async for event in self._consume_stream_event(streamed, accumulator):
                                 if event.kind is EventKind.TEXT:
                                     final_text += event.text
                                 yield event
+                    else:
+                        async with asyncio.timeout(remaining):
+                            async for streamed in self.provider.stream(request):
+                                async for event in self._consume_stream_event(streamed, accumulator):
+                                    if event.kind is EventKind.TEXT:
+                                        final_text += event.text
+                                    yield event
+                    assistant = accumulator.message()
+                    turn_usage = accumulator.usage
 
                 # Usage is accumulated once per completed model turn. Provider events
-                # may echo input/cache counts inside the same turn, which the stream
-                # accumulator de-duplicates before this addition.
-                self.usage.add(accumulator.usage)
+                # may echo prompt usage while streaming; the accumulator de-duplicates
+                # those echoes. Complete-mode providers return one normalized usage value.
+                self.usage.add(turn_usage)
                 yield AgentEvent(
                     kind=EventKind.USAGE,
                     usage=Usage(
@@ -159,7 +182,6 @@ class AgentSession:
                         cache_write_tokens=self.usage.cache_write_tokens,
                     ),
                 )
-                assistant = accumulator.message()
                 if not assistant.content:
                     terminal = self._terminal(TerminalReason.COMPLETED, turns, final_text)
                     yield AgentEvent(kind=EventKind.RESULT, terminal=terminal)
