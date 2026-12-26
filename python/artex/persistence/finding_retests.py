@@ -350,7 +350,7 @@ class FindingRetestStore:
             if raw_task_id is not None:
                 rows = await connection.fetch(
                     """
-                    SELECT to_jsonb(c) AS constraint
+                    SELECT to_jsonb(c) AS constraint_data
                     FROM task_constraints c
                     JOIN tasks t ON t.exploration_id=c.exploration_id
                     WHERE t.id=$1 AND t.deleted_at IS NULL
@@ -359,7 +359,7 @@ class FindingRetestStore:
                     int(raw_task_id),
                 )
                 constraints = tuple(
-                    _decode_json(_value(row, "constraint", {}))
+                    _decode_json(_value(row, "constraint_data", {}))
                     for row in rows
                 )
         return {
