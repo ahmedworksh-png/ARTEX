@@ -8,7 +8,7 @@ component reaches its parity gate.
 
 - Typed immutable domain records.
 - A conservative, default-deny scope policy primitive.
-- Concurrent execution-budget ledger.
+- Concurrent execution-budget ledger.\n- Runtime config file loading, config/skills/key directory precedence and PostgreSQL DSN resolution.\n- Task-scoped assessment User-Agent identities with exact HTTP(S) origin matching.\n- PostgreSQL DSN / URL secret redaction with fail-closed handling for malformed credentials.
 - Provider-neutral LLM messages, content blocks, usage and normalized stream events.
 - Initial async Anthropic Messages and OpenAI Chat Completions adapters.
 - Ordered tool registry, fail-closed tool defaults and JSON input-schema validation.

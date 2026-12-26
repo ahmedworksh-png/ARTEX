@@ -14,13 +14,13 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
-6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
+6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.\n7. `TBD` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- 55 tests passed locally after transcript-backed session resume and message-order checks.
+- 75 tests passed locally after configuration, DSN, assessment-identity and redaction tests were added.
 - Python bytecode compilation passed.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
@@ -34,7 +34,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, reports, integrations, deployment and end-to-end parity.
+- Notifications, reports, integrations, deployment and end-to-end parity. Configuration functions are not yet wired through the API/server or deployment lifecycle.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 
