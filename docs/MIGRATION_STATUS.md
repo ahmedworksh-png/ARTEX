@@ -14,7 +14,8 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
-6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.\n7. `TBD` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.
+6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
+7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.
 
 ## Local validation
 
