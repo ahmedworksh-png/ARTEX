@@ -724,4 +724,34 @@ class ExplorationStore(_ExplorationStore):
             )
         return {str(row[0]): int(row[1]) for row in rows}
 
+    async def soft_delete_intent(self, intent_id: int, reason: str) -> str:
+        """Soft-delete an open/running/paused intent without removing its lineage."""
+        async with self.database.transaction() as connection:
+            row = await connection.fetchrow(
+                """SELECT state, payload FROM exploration_nodes
+                   WHERE id=$1 AND exploration_id=$2 AND kind='intent'
+                   FOR UPDATE""",
+                intent_id, self.exploration_id,
+            )
+            if row is None:
+                raise LookupError("intent not found")
+            state = str(row[0])
+            if state not in {"running", "paused", "open"}:
+                raise IntentStateConflict(
+                    f"intent state {state} cannot be deleted"
+                )
+            await connection.execute(
+                """UPDATE exploration_nodes
+                   SET state='deleted', delete_reason=$3, blocked_reason=NULL,
+                       content_version=content_version+1, completed_at=now()
+                   WHERE id=$1 AND exploration_id=$2""",
+                intent_id, self.exploration_id, reason,
+            )
+            await connection.execute(
+                "DELETE FROM side_question_sessions WHERE intent_id=$1",
+                intent_id,
+            )
+            payload = _json_object(row[1])
+            summary = payload.get("summary", "")
+            return summary if isinstance(summary, str) else ""
 
