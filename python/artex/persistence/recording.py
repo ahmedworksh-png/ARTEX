@@ -214,6 +214,18 @@ class FindingRecorder:
     ) -> RecordedFinding:
         if not isinstance(item, RecordFindingInput):
             raise TypeError("item must be RecordFindingInput")
+        if (
+            isinstance(item.exploration_id, bool)
+            or not isinstance(item.exploration_id, int)
+            or item.exploration_id < 0
+        ):
+            raise ValueError("exploration_id must be a non-negative integer")
+        if (
+            isinstance(item.intent_id, bool)
+            or not isinstance(item.intent_id, int)
+            or item.intent_id < 0
+        ):
+            raise ValueError("intent_id must be a non-negative integer")
         if item.exploration_id not in (0, self.exploration_id):
             raise RecordFindingError(
                 "the finding's exploration does not match this recorder"
