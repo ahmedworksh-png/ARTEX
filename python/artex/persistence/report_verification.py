@@ -339,50 +339,50 @@ async def update_finding_report_with_verification(
                 reserved_retest_id = None
                 reserved_conversation_id = None
 
-                if (
-                    clean_room_enabled
-                    and status == VERIFICATION_VERIFIED
-                    and severity in {"high", "critical"}
-                    and not already_verified
-                ):
-                    runs = await _clean_room_runs_tx(connection, finding_id)
-                    decision, reason = clean_room_next(runs, current_version)
-                    if decision == "confirmed":
-                        note = reason
-                    elif decision == "refused":
-                        status = VERIFICATION_UNVERIFIED
-                        note = reason + "; save the report again after it ends"
-                    else:
-                        quotes = tuple(
-                            quote for quote in evidence_quotes
-                            if len(normalize_evidence_text(quote)) >= VERIFICATION_MIN_QUOTE_RUNES
-                        )
-                        if not quotes:
+                if clean_room_enabled and status == VERIFICATION_VERIFIED:
+                    if severity in {"high", "critical"} and not already_verified:
+                        runs = await _clean_room_runs_tx(connection, finding_id)
+                        decision, reason = clean_room_next(runs, current_version)
+                        if decision == "confirmed":
+                            note = reason
+                        elif decision == "refused":
                             status = VERIFICATION_UNVERIFIED
-                            note = "clean-room re-verification not started: no usable evidence quote"
+                            note = reason + "; save the report again after it ends"
                         else:
-                            reserved_retest_id, reserved_conversation_id = await _reserve_clean_room_tx(
-                                connection,
-                                finding_id,
-                                task_id,
-                                node_id,
-                                current_version,
-                                poe_level,
-                                quotes,
+                            quotes = tuple(
+                                quote for quote in evidence_quotes
+                                if len(normalize_evidence_text(quote)) >= VERIFICATION_MIN_QUOTE_RUNES
                             )
-                            status = VERIFICATION_UNVERIFIED
-                            note = (
-                                "The quotes passed the check against the bound traffic. "
-                                "Before a high or critical finding becomes verified, "
-                                "a separate session has to reproduce its exchange; "
-                                "the note on the finding says how that stands. "
-                                "There is nothing to change in the quotes."
-                            )
-                            held = True
-                elif not clean_room_enabled or status != VERIFICATION_VERIFIED:
+                            if not quotes:
+                                status = VERIFICATION_UNVERIFIED
+                                note = "clean-room re-verification not started: no usable evidence quote"
+                            else:
+                                reserved_retest_id, reserved_conversation_id = await _reserve_clean_room_tx(
+                                    connection,
+                                    finding_id,
+                                    task_id,
+                                    node_id,
+                                    current_version,
+                                    poe_level,
+                                    quotes,
+                                )
+                                status = VERIFICATION_UNVERIFIED
+                                note = (
+                                    "The quotes passed the check against the bound traffic. "
+                                    "Before a high or critical finding becomes verified, "
+                                    "a separate session has to reproduce its exchange; "
+                                    "the note on the finding says how that stands. "
+                                    "There is nothing to change in the quotes."
+                                )
+                                held = True
+                    elif already_verified:
+                        await _supersede_active_clean_rooms_tx(connection, finding_id)
+                        note = str(row["verification_note"] or note)
+                    else:
+                        # Clean-room applies only to high/critical findings.
+                        await _supersede_active_clean_rooms_tx(connection, finding_id)
+                else:
                     await _supersede_active_clean_rooms_tx(connection, finding_id)
-                elif already_verified:
-                    note = str(row["verification_note"] or note)
 
                 await connection.execute(
                     """
