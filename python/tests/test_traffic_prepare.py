@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import io
 from datetime import datetime, timezone
@@ -172,7 +173,7 @@ async def test_prepare_rejects_missing_capture_and_invalid_body_integrity(tmp_pa
     with pytest.raises(TrafficPreparationError, match="no longer exists"):
         await preparer.prepare(7, (TrafficRef("exchange-1"),))
 
-    bad = _exchange(request=b"tampered")
+    bad = replace(_exchange(), req_hash="0" * 64)
     capture = FakeCaptureStore((bad,))
     capture.owned[(7, "exchange-1")] = True
     preparer = TrafficEvidencePreparer(capture, EvidenceBlobStore(tmp_path / "bad"))
