@@ -91,6 +91,22 @@ class RetestConnection:
             }
         if "SELECT finding_id FROM finding_retests" in query:
             return {"finding_id": self.finding_id}
+        if "FROM finding_retests" in query and "WHERE conversation_id=$1" in query:
+            return {
+                "id": 91,
+                "finding_id": self.finding_id,
+                "conversation_id": args[0],
+                "status": self.retest_status,
+                "verdict": self.verdict,
+                "notes": "retest notes",
+                "summary": self.summary,
+                "evidence": self.evidence,
+                "error": "",
+                "created_at": datetime(2026, 12, 26, tzinfo=timezone.utc),
+                "started_at": None,
+                "finished_at": None,
+                "snapshot": {"finding": {"id": self.finding_id}},
+            }
         if "UPDATE finding_retests" in query and "RETURNING status,verdict,summary,finding_id" in query:
             requested = args[1]
             final = requested
@@ -126,6 +142,8 @@ class RetestConnection:
             return []
         if "SELECT g.id" in query and "FOR UPDATE" in query:
             return []
+        if "FROM task_constraints" in query:
+            return [{"constraint": {"kind": "allow", "value": "api.example.test"}}]
         if "FROM task_scope" in query:
             return []
         if "LEFT JOIN LATERAL" in query:
@@ -319,6 +337,24 @@ async def test_finish_rejects_invalid_terminal_state_and_recover_stops_active_re
     count = await FindingRetestStore(database).recover_interrupted()
     assert count == 1
     assert "SET status='stopped'" in database.connection.calls[-1][1]
+
+
+@pytest.mark.asyncio
+async def test_retest_context_is_resolved_only_from_conversation_identity():
+    database = RetestDatabase()
+    context = await FindingRetestStore(database).context_for_conversation(51)
+
+    assert context is not None
+    assert context["retest"].finding_id == 7
+    assert context["retest"].conversation_id == 51
+    assert context["retest"].snapshot == {"finding": {"id": 7}}
+    assert context["current_constraints"] == (
+        {"kind": "allow", "value": "api.example.test"},
+    )
+    assert any(
+        "WHERE conversation_id=$1" in query
+        for _, query, _ in database.connection.calls
+    )
 
 
 @pytest.mark.asyncio
