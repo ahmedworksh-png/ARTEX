@@ -54,6 +54,8 @@ class RecordConnection:
             raise RuntimeError("notification table unavailable")
         if "INSERT INTO traffic_evidence_snapshots" in query:
             self.snapshot_insert_args.append(args)
+        if "UPDATE findings SET evidence_version=evidence_version+1" in query:
+            self.version += 1
         if "UPDATE traffic_evidence_snapshots SET unreferenced_at=NULL" in query:
             return "UPDATE 1"
         if "INSERT INTO finding_traffic_bindings" in query:
@@ -346,7 +348,9 @@ async def test_record_finding_rejects_missing_task_and_negative_or_boolean_ids()
 
     for invalid in (True, -1, "9"):
         with pytest.raises(ValueError):
-            FindingRecorder(database, 77).record(_input(asset_ids=(invalid,)))
+            await FindingRecorder(database, 77).record(
+                _input(intent_id=0, asset_ids=(invalid,))
+            )
 
 
 @pytest.mark.asyncio
