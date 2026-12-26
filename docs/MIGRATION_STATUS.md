@@ -52,19 +52,20 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 41. `b11e3a13` / `75a10b0f` — strict Fetch-style CORS Origin/ACAO validation and raw-header parsing for CORS proof.
 42. `7a812a27` / `cd66ebac` — better-proof/control evidence selection, duplicate-report evidence merge, and atomic task-owned traffic binding with goal revalidation and graph POC synchronization.
 43. `92fb5d1b` / `3768ffea` — public package exports for CORS and better-proof services.
+44. `664732c6` / `9922af36` / `e2ae2cff` — atomic graph-backed FindingRecorder: task and intent checks, asset anchors, yields edge, finding row, best-effort notification savepoint and optional traffic bindings.
+45. `ef471a43` / `7a74dd6e` — task-scoped counterevidence append under evidence/task/finding locks, with ownership checks and duplicate suppression.
+46. `500b8e77` / `f8790782` / `840eb773` — finding proof verification against linked asset hosts and capture existence, plus version-fenced proves linking and goal completion.
+47. `f8e53b9e` / `c4ab5d73` — correct secret backfill identity for the tools table (key, not id) with regression coverage.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51948339268` for commit `3768ffea` completed successfully: **560 tests passed**, Python bytecode compilation, PostgreSQL 16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
-- GitHub Actions run `51948333833` for commit `92fb5d1b` completed successfully with the same 560-test suite and packaging checks.
-- GitHub Actions run `51948296609` for commit `e8e35a33` completed successfully: 560 tests passed, Python compilation, and all 49 migrations/knowledge assets verified in the wheel.
-- GitHub Actions run `51947718008` for commit `41a3ef06` completed successfully: 488 tests passed, including staged snapshot installation and binding/body read tests.
-- GitHub Actions run `51947633589` for commit `37d03f22` completed successfully: 478 tests passed, Python compilation and wheel build.
-- Earlier successful baselines: run `51947062320` passed 470 tests; run `51945672500` passed 404 tests; run `51939613876` passed 291 tests.
+- GitHub Actions run `51950429779` for commit `c4ab5d735e2a` completed successfully: **595 tests passed**, Python bytecode compilation, PostgreSQL 16.16 integration, and wheel packaging with all 49 SQL migrations and embedded knowledge assets.
+- GitHub Actions run `51949984241` for commit `c4ab5d735e2a` completed successfully before the final PostgreSQL integration fixture adjustment: 593 tests passed, plus Python compilation and wheel packaging.
+- GitHub Actions run `51949588541` for commit `fcc59aa61bcd` completed successfully: 576 tests passed and the full wheel/migration checks.
+- Earlier successful baselines include run `51948339268` (560 tests), run `51947718008` (488 tests), and run `51945672500` (404 tests).
 - Ruff and mypy remain configured but have not been run as part of CI.
-
 ## Important limitations
 
 This is a migration foundation, not an operational ARTEX replacement. The following remain unported:
