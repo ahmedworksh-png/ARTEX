@@ -120,11 +120,11 @@ async def test_tool_output_fact_refuses_foreign_or_non_authoritative_activity():
         ),
         (
             fact_payload(confidence="inferred"),
-            'confidence "inferred"',
+            "confidence 'inferred'",
         ),
         (
             fact_payload(confidence=""),
-            'confidence "none"',
+            "confidence 'none'",
         ),
         (
             fact_payload(source="target_response"),
