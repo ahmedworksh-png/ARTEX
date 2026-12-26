@@ -94,6 +94,7 @@ async def test_postgres_finding_list_filters_search_and_pagination():
             await c.execute("UPDATE findings SET status='confirmed' WHERE id=$1", finding_ids[0])
             await c.execute("UPDATE findings SET status='pending' WHERE id=$1", finding_ids[1])
             await c.execute("UPDATE findings SET report_state='submitted' WHERE id=$1", finding_ids[2])
+            await c.execute("UPDATE findings SET report_state='accepted' WHERE id=$1", finding_ids[0])
 
         exact = await store.list_page(FindingFilter(query="needle%_exact"))
         assert exact.total == 1
@@ -145,6 +146,22 @@ async def test_postgres_finding_list_filters_search_and_pagination():
         idor_groups = await store.group_page(FindingFilter(vulnclass="IDOR"))
         assert idor_groups.total_groups == 1 and idor_groups.total_findings == 1
         assert idor_groups.groups[0].task_id == tid and idor_groups.groups[0].count == 1
+
+        dashboard = await store.stats()
+        assert (dashboard.total, dashboard.pending, dashboard.submitted, dashboard.accepted) == (4, 3, 1, 1)
+        assert (dashboard.critical, dashboard.high, dashboard.medium, dashboard.low) == (1, 1, 1, 1)
+        assert dashboard.vuln_classes == ("IDOR", "SQLi", "XSS")
+        assert len(dashboard.tasks) == 1
+        assert dashboard.tasks[0].id == tid and dashboard.tasks[0].count == 3
+
+        narrowed = await store.stats(FindingFilter(query="needle%_exact"))
+        assert (narrowed.total, narrowed.accepted, narrowed.high) == (1, 1, 1)
+        assert narrowed.vuln_classes == ("IDOR",)
+        assert len(narrowed.tasks) == 1 and narrowed.tasks[0].count == 1
+
+        unassigned_stats = await store.stats(FindingFilter(task_id="__unassigned__"))
+        assert unassigned_stats.total == 1 and unassigned_stats.low == 1
+        assert unassigned_stats.tasks == ()
 
     finally:
         async with db.acquire() as c:

@@ -34,3 +34,15 @@ The group API explicitly covers live findings only; it does not yet merge archiv
 task snapshots. CI includes PostgreSQL integration tests for round trips, evidence
 version staleness, payload mirroring, batch transitions, literal wildcard search,
 combined filters, pagination and task-group aggregation.
+
+
+## Dashboard statistics
+
+`FindingStore.stats()` provides repeatable-read counts for live finding rows:
+total, pending, submitted, accepted, severity buckets, distinct vulnerability
+classes, and task filter options with counts. It accepts the same portable filters
+as the list and grouping APIs.
+
+The upstream API also merges archived task aggregates and applies company-aware
+asset attribution. Those are not represented here until the archive and
+asset/company repositories are ported; this method is explicitly live-row-only.

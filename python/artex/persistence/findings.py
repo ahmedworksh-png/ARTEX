@@ -88,6 +88,28 @@ class FindingGroupPage:
     page_size: int
 
 
+@dataclass(frozen=True, slots=True)
+class FindingTaskOption:
+    id: int
+    name: str
+    description: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class FindingStats:
+    total: int
+    pending: int
+    submitted: int
+    accepted: int
+    critical: int
+    high: int
+    medium: int
+    low: int
+    vuln_classes: tuple[str, ...]
+    tasks: tuple[FindingTaskOption, ...]
+
+
 class FindingStore:
     """Task-aware finding repository. Triage side effects are deliberately not bypassed."""
     def __init__(self,database:Any)->None: self.database=database
@@ -182,6 +204,64 @@ class FindingStore:
         return out
 
 
+
+
+    async def stats(self, filters: FindingFilter | None = None) -> FindingStats:
+        """Return live finding dashboard counts and filters from one DB snapshot.
+
+        Archived-task aggregates and company attribution are omitted until the
+        corresponding archive and asset/company repositories are ported.
+        """
+        selected = filters or FindingFilter()
+        where, args = _finding_where(selected)
+        from_clause = " FROM findings f LEFT JOIN tasks t ON f.task_id=t.id"
+        and_clause = (where + " AND ") if where else " WHERE "
+        async with self.database.transaction() as connection:
+            await connection.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
+            counts = await connection.fetchrow(
+                "SELECT count(*), "
+                "count(*) FILTER (WHERE f.status='pending'), "
+                "count(*) FILTER (WHERE f.report_state='submitted'), "
+                "count(*) FILTER (WHERE f.report_state='accepted'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='critical'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='high'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='medium'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='low')"
+                + from_clause + where,
+                *args,
+            )
+            class_rows = await connection.fetch(
+                "SELECT DISTINCT f.vulnclass" + from_clause + and_clause
+                + "f.vulnclass <> '' ORDER BY f.vulnclass",
+                *args,
+            )
+            task_rows = await connection.fetch(
+                "SELECT f.task_id, COALESCE(t.name,''), COALESCE(t.description,''), count(*)"
+                + from_clause + and_clause
+                + "f.task_id IS NOT NULL GROUP BY f.task_id,t.name,t.description "
+                "ORDER BY max(f.created_at) DESC",
+                *args,
+            )
+        return FindingStats(
+            total=int(counts[0] or 0),
+            pending=int(counts[1] or 0),
+            submitted=int(counts[2] or 0),
+            accepted=int(counts[3] or 0),
+            critical=int(counts[4] or 0),
+            high=int(counts[5] or 0),
+            medium=int(counts[6] or 0),
+            low=int(counts[7] or 0),
+            vuln_classes=tuple(str(row[0]) for row in class_rows),
+            tasks=tuple(
+                FindingTaskOption(
+                    id=int(row[0]), name=str(row[1]), description=str(row[2]),
+                    count=int(row[3]),
+                )
+                for row in task_rows
+            ),
+        )
 
     async def group_page(self, filters: FindingFilter | None = None, *, page: int = 1,
                          page_size: int = 10) -> FindingGroupPage:
