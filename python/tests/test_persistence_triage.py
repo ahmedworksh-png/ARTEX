@@ -128,10 +128,20 @@ class TriageDatabase:
 
     @asynccontextmanager
     async def transaction(self):
+        from copy import deepcopy
+
+        findings_before = deepcopy(self.connection.findings)
+        update_count = len(self.connection.updates)
+        notification_count = len(self.connection.notification_events)
+        reopened_count = len(self.connection.reopened)
         try:
             yield self.connection
         except BaseException:
             self.rolled_back = True
+            self.connection.findings = findings_before
+            del self.connection.updates[update_count:]
+            del self.connection.notification_events[notification_count:]
+            del self.connection.reopened[reopened_count:]
             raise
         else:
             self.committed = True
@@ -327,14 +337,10 @@ async def test_lesson_extraction_failure_rolls_back_triage_and_notification():
 
     assert database.rolled_back
     assert not database.committed
-    # The fake records statements, but a transaction rollback means the status,
-    # node mirror and notification must not be treated as committed outcomes.
-    assert connection.findings[7]["status"] == "confirmed"
+    assert connection.findings[7]["status"] == "pending"
     assert connection.notification_events == []
-    assert connection.updates == [
-        (7, "confirmed"),
-        ("node", ("confirmed", 700)),
-    ]
+    assert connection.updates == []
+    assert connection.reopened == []
 
 
 @pytest.mark.asyncio
