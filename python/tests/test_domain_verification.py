@@ -186,7 +186,7 @@ def test_callback_receipt_is_claim_only_and_mixed_callback_only_accepts_output()
 
     normal_ack_snapshot, _ = _snapshot(
         body=b'{"received":true,"output":"owner_id: 99"}',
-        url="https://api.example.test/webhook",
+        url="https://api.example.test/callback/webhook",
         status=200,
     )
     output_body = BoundResponse(
