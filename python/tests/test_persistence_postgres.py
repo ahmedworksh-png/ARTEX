@@ -211,3 +211,87 @@ async def test_postgres_egress_grants_freeze_only_operator_approved_company_scop
                     "DELETE FROM explorations WHERE id=$1", exploration_id
                 )
         await database.close()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_direct_sources_inherit_only_terminal_intents_read_only() -> None:
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+
+    database = await Database.open(dsn, min_size=1, max_size=4)
+    owner_exploration = 0
+    source_exploration = 0
+    owner_task = 0
+    source_task = 0
+    try:
+        owner_exploration = await database.create_exploration(
+            "owner task", "read direct source context"
+        )
+        source_exploration = await database.create_exploration(
+            "source task", "source worker outcomes"
+        )
+        async with database.acquire() as connection:
+            owner_task = int(await connection.fetchval(
+                """INSERT INTO tasks(name, description, goal, exploration_id)
+                   VALUES ('owner', 'owner description', 'owner goal', $1) RETURNING id""",
+                owner_exploration,
+            ))
+            source_task = int(await connection.fetchval(
+                """INSERT INTO tasks(name, description, goal, exploration_id)
+                   VALUES ('source', 'source description', 'source goal', $1) RETURNING id""",
+                source_exploration,
+            ))
+            await connection.execute(
+                "INSERT INTO task_relations(task_id, source_task_id) VALUES ($1,$2)",
+                owner_task,
+                source_task,
+            )
+        owner = database.exploration(owner_exploration)
+        source = database.exploration(source_exploration)
+        owner_local = await owner.add_intent({"summary": "local open"}, 5)
+        inherited_done = await source.add_intent({"summary": "completed source finding"}, 9)
+        inherited_running = await source.add_intent({"summary": "active source worker"}, 8)
+        inherited_paused = await source.add_intent({"summary": "paused source worker"}, 7)
+        await source.set_intent_state(inherited_done, "done")
+        await source.set_intent_state(inherited_running, "running")
+        await source.set_intent_state(inherited_paused, "paused")
+
+        task_id = await owner.task_id()
+        assert task_id == owner_task
+        sources = await owner.direct_source_stores()
+        assert len(sources) == 1
+        assert sources[0].task.task_id == source_task
+        assert sources[0].task.exploration_id == source_exploration
+        assert sources[0].task.description == "source description"
+
+        combined = await owner.list_by_kind_with_sources("intent")
+        by_id = {item.node.id: item for item in combined}
+        assert owner_local in by_id
+        assert inherited_done in by_id
+        assert inherited_running not in by_id
+        assert inherited_paused not in by_id
+        assert by_id[owner_local].inherited is False
+        assert by_id[inherited_done].inherited is True
+        assert by_id[inherited_done].source_task_id == source_task
+
+        inherited = await owner.get_node_with_sources(inherited_done)
+        assert inherited is not None
+        assert inherited.inherited and inherited.source_task_id == source_task
+        assert await owner.get_node_with_sources(inherited_running) is None
+    finally:
+        async with database.acquire() as connection:
+            if owner_task:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", owner_task)
+            if source_task:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", source_task)
+            if owner_exploration:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1", owner_exploration
+                )
+            if source_exploration:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1", source_exploration
+                )
+        await database.close()
