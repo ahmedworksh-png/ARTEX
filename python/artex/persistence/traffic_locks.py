@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from artex.persistence.traffic_evidence import FINDING_EVIDENCE_LOCK_KEY
-
 ARCHIVE_FAILED = "archive_failed"
 ACTIVE_ARCHIVE_STATES = frozenset({
     "archive_queued",
