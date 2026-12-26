@@ -27,6 +27,14 @@ from artex.persistence.findings import (
     FindingStore,
 )
 
+from artex.persistence.recording import (
+    FindingRecorder,
+    NOTIFY_EVENT_FINDING_CREATED,
+    REL_YIELDS,
+    RecordFindingError,
+    RecordFindingInput,
+    RecordedFinding,
+)
 from artex.persistence.activity_outbox import (
     ACTIVITY_OUTBOX_MAX_ATTEMPTS,
     ActivityOutboxError,
@@ -119,6 +127,12 @@ __all__ = [
     "FindingQuality",
     "FindingRecord",
     "FindingStore",
+    "FindingRecorder",
+    "NOTIFY_EVENT_FINDING_CREATED",
+    "REL_YIELDS",
+    "RecordFindingError",
+    "RecordFindingInput",
+    "RecordedFinding",
     "BETTER_CONTROL_TRAFFIC",
     "BETTER_PROOF_EVIDENCE_RUNES",
     "BETTER_PROOF_TRAFFIC",
