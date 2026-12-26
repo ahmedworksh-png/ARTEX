@@ -188,6 +188,13 @@ async def test_create_retest_snapshots_finding_creates_conversation_and_deduplic
     assert result.retest.finding_id == 7
     assert result.retest.status == "pending"
     assert result.retest.notes == "Verify with a second account"
+    assert result.retest.initial_message() == (
+        "Please retest vulnerability #7. First call get_finding_retest_context to read "
+        "the original evidence and constraints associated with this conversation, then "
+        "perform targeted verification, and finally call record_finding_retest_result "
+        "to save the conclusion.\n\nAdditional notes for this retest:\n"
+        "Verify with a second account"
+    )
     assert result.conversation is not None
     assert result.conversation.id == 51
     assert result.conversation.agent_key == "retester"
@@ -354,6 +361,26 @@ async def test_retest_context_is_resolved_only_from_conversation_identity():
     assert any(
         "WHERE conversation_id=$1" in query
         for _, query, _ in database.connection.calls
+    )
+
+
+@pytest.mark.asyncio
+async def test_retest_context_returns_none_for_unrelated_conversation():
+    database = RetestDatabase()
+    connection = database.connection
+    original = connection.fetchrow
+
+    async def no_retest(query, *args):
+        if "FROM finding_retests" in query and "WHERE conversation_id=$1" in query:
+            connection.calls.append(("fetchrow", query, args))
+            return None
+        return await original(query, *args)
+
+    connection.fetchrow = no_retest
+    assert await FindingRetestStore(database).context_for_conversation(888) is None
+    assert not any(
+        "FROM task_constraints" in query
+        for _, query, _ in connection.calls
     )
 
 
