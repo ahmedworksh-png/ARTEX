@@ -160,6 +160,12 @@ class Database:
 
         return TaskEgressStore(self)
 
+    def activity_outbox_store(self, exploration_id: int) -> Any:
+        """Return the durable worker-activity replay queue for an exploration."""
+        from artex.persistence.activity_outbox import ActivityOutboxStore
+
+        return ActivityOutboxStore(self, exploration_id)
+
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[Any]:
         """Acquire a pooled connection for one operation."""

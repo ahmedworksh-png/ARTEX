@@ -1,5 +1,11 @@
 """PostgreSQL persistence infrastructure, migrations and exploration repositories."""
 
+from artex.persistence.activity_outbox import (
+    ACTIVITY_OUTBOX_MAX_ATTEMPTS,
+    ActivityOutboxError,
+    ActivityOutboxStore,
+    ActivityRecord,
+)
 from artex.persistence.database import (
     Database,
     DatabaseOpenError,
@@ -37,6 +43,10 @@ from artex.persistence.migrations import (
 )
 
 __all__ = [
+    "ACTIVITY_OUTBOX_MAX_ATTEMPTS",
+    "ActivityOutboxError",
+    "ActivityOutboxStore",
+    "ActivityRecord",
     "Constraint",
     "Database",
     "DatabaseOpenError",

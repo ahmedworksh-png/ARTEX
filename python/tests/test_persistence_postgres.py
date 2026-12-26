@@ -295,3 +295,105 @@ async def test_postgres_direct_sources_inherit_only_terminal_intents_read_only()
                     "DELETE FROM explorations WHERE id=$1", source_exploration
                 )
         await database.close()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_activity_outbox_replays_once_and_drops_stuck_rows() -> None:
+    import asyncio
+
+    from artex.persistence.activity_outbox import (
+        ACTIVITY_OUTBOX_MAX_ATTEMPTS,
+        ActivityOutboxStore,
+        ActivityRecord,
+    )
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+
+    database = await Database.open(dsn, min_size=2, max_size=4)
+    exploration_id = await database.create_exploration(
+        "activity outbox integration", "replay and bounded retry"
+    )
+    missing_exploration_id = 9_000_000_000_001
+    try:
+        store = ActivityOutboxStore(database, exploration_id)
+        await store.enqueue(
+            ActivityRecord(
+                worker="worker-1",
+                kind="tool_result",
+                tool="Read",
+                tool_use_id="call-1",
+                is_error=True,
+                summary="temporary write failure",
+                detail="the complete activity detail must survive outbox serialization",
+                metadata={"attempt": 1, "source": "integration"},
+                input_tokens=7,
+                output_tokens=11,
+            ),
+            "original activity insert failed",
+        )
+        first, second = await asyncio.gather(store.flush(), store.flush())
+        assert first + second == 1
+        assert await store.flush() == 0
+
+        async with database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT worker, kind, tool, tool_use_id, is_error, summary, detail,
+                          metadata, input_tokens, output_tokens
+                   FROM activity WHERE exploration_id=$1 AND summary=$2""",
+                exploration_id,
+                "temporary write failure",
+            )
+            queued = await connection.fetchval(
+                "SELECT count(*) FROM activity_outbox WHERE exploration_id=$1",
+                exploration_id,
+            )
+        assert len(rows) == 1
+        assert rows[0]["detail"] == (
+            "the complete activity detail must survive outbox serialization"
+        )
+        metadata = rows[0]["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        assert metadata == {"attempt": 1, "source": "integration"}
+        assert rows[0]["input_tokens"] == 7
+        assert rows[0]["output_tokens"] == 11
+        assert queued == 0
+
+        # The outbox deliberately has no FK to explorations, so a missing
+        # parent is retained for bounded attempts and then dropped.
+        missing_store = ActivityOutboxStore(database, missing_exploration_id)
+        await missing_store.enqueue(
+            ActivityRecord(worker="worker", kind="text", summary="no parent"),
+            "parent not ready",
+        )
+        for expected_attempts in range(1, ACTIVITY_OUTBOX_MAX_ATTEMPTS):
+            assert await missing_store.flush() == 0
+            async with database.acquire() as connection:
+                row = await connection.fetchrow(
+                    """SELECT attempts FROM activity_outbox
+                       WHERE exploration_id=$1 ORDER BY id LIMIT 1""",
+                    missing_exploration_id,
+                )
+            assert row is not None
+            assert int(row["attempts"]) == expected_attempts
+        assert await missing_store.flush() == 0
+        async with database.acquire() as connection:
+            remaining = await connection.fetchval(
+                "SELECT count(*) FROM activity_outbox WHERE exploration_id=$1",
+                missing_exploration_id,
+            )
+        assert remaining == 0
+    finally:
+        async with database.acquire() as connection:
+            await connection.execute(
+                "DELETE FROM activity_outbox WHERE exploration_id=$1",
+                missing_exploration_id,
+            )
+            await connection.execute(
+                "DELETE FROM explorations WHERE id=$1",
+                exploration_id,
+            )
+        await database.close()
