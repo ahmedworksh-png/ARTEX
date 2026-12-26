@@ -31,6 +31,10 @@ class GoalDecompositionNoProvider(GoalDecompositionError):
     """No configured completion provider was supplied."""
 
 
+class GoalDecompositionTaskUnavailable(GoalDecompositionError):
+    """The task does not exist, is deleted, or has already been archived."""
+
+
 class GoalDecompositionModeUnsupported(GoalDecompositionError):
     """The requested provider execution mode is not available in this harness."""
 
@@ -131,6 +135,7 @@ class GoalsDecomposer:
         *,
         task_id: int = 0,
         scope_writer: AssetScopeWriter | None = None,
+        scope_guard: AssetScopeGuard | None = None,
         max_tokens: int = 0,
         verification_guidance: str = "",
         emit: Callable[[AgentEvent], None] | None = None,
@@ -141,10 +146,13 @@ class GoalsDecomposer:
             raise ValueError("task_id must be a non-negative integer")
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
             raise ValueError("max_tokens must be a non-negative integer")
+        if scope_writer is not None and scope_guard is None:
+            raise ValueError("scope_writer requires an explicit scope_guard")
         self.provider = provider
         self.exploration = exploration
         self.task_id = task_id
         self.scope_writer = scope_writer
+        self.scope_guard = scope_guard
         self.max_tokens = max_tokens
         self.verification_guidance = verification_guidance.strip()
         self.emit = emit
