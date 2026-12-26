@@ -98,7 +98,9 @@ and parity tests, not merely copied as filenames.
 | Permission evaluator | Initial four-stage evaluator with deny priority and async-compatible approval callback | python/artex/authorization/permission.py, tests |
 | Tool contracts and schema gate | Initial registry, fail-closed defaults and supported JSON-schema subset | python/artex/tools, tests |
 | Stream accumulator | Normalized text/thinking/tool-use/usage events reassembled into assistant messages | python/artex/llm/accumulator.py, tests |
-| Async agent harness | Initial provider-driven loop, tool execution, permission gate, concurrency-safe batching, time/output limits and optional untrusted-output framing; hooks/compaction and full provider integrations remain unported | python/artex/agents/harness.py, tests |
+| Async agent harness | Initial provider-driven loop, tool execution, permission gate, concurrency-safe batching, time/output limits and nonce-framed untrusted outputs with prompt-side trust instructions; hooks/compaction remain unported | python/artex/agents/harness.py, tests |
+| Anthropic Messages provider | Initial async adapter: request serialization, SSE normalization, complete responses, usage/cache accounting, retry handling | python/artex/llm/providers.py, tests |
+| OpenAI Chat Completions provider | Initial async adapter: request serialization, SSE normalization, complete responses, tool-call pairing, Gemini thought signatures and usage | python/artex/llm/providers.py, tests |
 | Norma Python replacement | Not started | Must be completed before agent runtime parity |
 | Planner / Worker / Goals / MainAgent | Not started | Go source audited; no parity yet |
 | PostgreSQL stores and migrations | Not started | Schema and Go stores not yet translated |
@@ -109,7 +111,7 @@ and parity tests, not merely copied as filenames.
 | Frontend compatibility | Not started | Existing Next.js contract must remain stable |
 | End-to-end parity | Not started | No parity claim is made |
 
-## Latest validation\n\nThe local Python workspace currently passes 42 tests and bytecode compilation. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy were unavailable in the environment and have not been run.\n\n## Required migration gates
+## Latest validation\n\nThe local Python workspace currently passes 52 tests and bytecode compilation. This is not the upstream ARTEX test suite and is not full parity. Ruff and mypy were unavailable in the environment and have not been run.\n\n## Required migration gates
 
 A component is complete only when all of the following are true:
 

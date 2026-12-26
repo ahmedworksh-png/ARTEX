@@ -6,9 +6,14 @@ from artex.llm.models import (
     ProviderCompletion, StreamEvent, StreamEventType, ToolSchema, Usage,
 )
 from artex.llm.provider import CompletionProvider
+from artex.llm.providers import (
+    AnthropicProvider, NativeProvider, OpenAIChatProvider, ProviderConfig,
+    ProviderError, create_provider,
+)
 
 __all__ = [
-    "BlockType", "CompletionProvider", "CompletionRequest", "ContentBlock",
-    "Message", "MessageRole", "ProviderCompletion", "StreamAccumulator",
-    "StreamEvent", "StreamEventType", "ToolSchema", "Usage",
+    "AnthropicProvider", "BlockType", "CompletionProvider", "CompletionRequest",
+    "ContentBlock", "Message", "MessageRole", "NativeProvider", "OpenAIChatProvider",
+    "ProviderCompletion", "ProviderConfig", "ProviderError", "StreamAccumulator",
+    "StreamEvent", "StreamEventType", "ToolSchema", "Usage", "create_provider",
 ]

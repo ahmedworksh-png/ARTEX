@@ -11,6 +11,8 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 
 1. `cf6a0fe5` — initial Python workspace, typed domain records, a conservative local scope policy, execution budget ledger, tests, and migration documentation.
 2. `fafacc2c` — initial Norma contract ports: provider-neutral LLM message/stream types, permission modes and evaluator, tool contracts and registry, JSON input validation, and agent event records.\n3. `405498b5` — append-only JSONL transcript persistence with UUID chains, subagent sidechains and resume writer.
+4. `31a90a50` — initial async Norma harness and stream accumulator.
+5. `TBD` — native Anthropic Messages and OpenAI Chat Completions adapters, plus provider and untrusted-boundary tests.
 
 ## Local validation
 

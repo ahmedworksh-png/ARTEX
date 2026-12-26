@@ -180,9 +180,10 @@ def test_untrusted_tool_result_is_bounded_and_framed():
         options = HarnessOptions(max_tool_output_chars=40, untrusted_output_boundary=True)
         await collect(AgentSession(provider, ToolRegistry([tool]), options).prompt("read"))
         output = provider.requests[1].messages[-1].content[0].content[0].text
-        assert output.startswith("<untrusted-tool-output nonce=")
+        assert output.startswith("<<<UNTRUSTED_OUTPUT ")
         assert "Output truncated to" in output
-        assert "</untrusted-tool-output nonce=" in output
+        assert "<<<END_UNTRUSTED_OUTPUT " in output
+        assert any("[untrusted-output-boundary]" in segment for segment in provider.requests[1].system)
     asyncio.run(run())
 
 
