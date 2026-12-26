@@ -11,6 +11,7 @@ from artex.persistence.traffic_locks import (
     FindingNotFoundError,
     lock_finding_evidence_tx,
 )
+from artex.domain.traffic import response_status
 
 FINDING_RETEST_AGENT_KEY = "retester"
 CLEAN_ROOM_PASSED = "passed"
@@ -474,6 +475,139 @@ class FindingRetestStore:
         return {
             "retest": retest,
             "current_constraints": constraints,
+        }
+
+    async def clean_room_context_for_conversation(
+        self,
+        conversation_id: int,
+        blob_store: Any,
+        *,
+        traffic_store: Any = None,
+    ) -> dict[str, Any] | None:
+        """Build the restricted, request-only context for a clean-room session.
+
+        Unlike the normal retester context, this method never returns the
+        finding object, its description, summary, severity, report or PoC.
+        It exposes only the immutable clean-room quotes, current task
+        constraints and up to three bound proof/verification exchanges.
+        The caller must additionally authenticate that this is the active
+        clean-room runner for the supplied conversation before returning the
+        result to an agent.
+        """
+        context = await self.context_for_conversation(conversation_id)
+        if context is None:
+            return None
+        retest: FindingRetest = context["retest"]
+        record = retest.clean_room()
+        if record is None:
+            raise FindingRetestError("this conversation is not a clean-room retest")
+
+        if traffic_store is None:
+            factory = getattr(self.database, "finding_traffic_store", None)
+            if not callable(factory):
+                raise FindingRetestError("finding traffic store is unavailable")
+            traffic_store = factory()
+        traffic = await traffic_store.get(retest.finding_id)
+        proofs = [
+            binding
+            for binding in traffic.bindings
+            if binding.role in {"proof", "verification"}
+        ][:3]
+        if not proofs:
+            raise FindingRetestError(
+                "no recorded proof exchange to reproduce; record the verdict inconclusive"
+            )
+
+        exchanges = []
+        for binding in proofs:
+            snapshot = binding.snapshot
+            request_head = snapshot.req_head or ""
+            notes: list[str] = []
+            encoded_head = request_head.encode("utf-8", errors="replace")
+            if len(encoded_head) > 8 * 1024:
+                encoded_head = encoded_head[: 8 * 1024]
+                request_head = encoded_head.decode("utf-8", errors="replace")
+                notes.append("the request head is cut")
+
+            request_body = ""
+            if snapshot.req_len > 0:
+                try:
+                    stream, _ = await asyncio.to_thread(
+                        blob_store.open_body,
+                        snapshot,
+                        "request",
+                    )
+                except (OSError, ValueError) as exc:
+                    notes.append("the request body could not be read")
+                else:
+                    try:
+                        raw = await asyncio.to_thread(stream.read, 16 * 1024 + 1)
+                    except OSError:
+                        raw = b""
+                        notes.append("the request body could not be read")
+                    finally:
+                        await asyncio.to_thread(stream.close)
+                    if raw:
+                        if len(raw) > 16 * 1024:
+                            notes.append(
+                                f"the request body is not shown: it has {snapshot.req_len} bytes"
+                            )
+                        elif b"\x00" in raw:
+                            notes.append(
+                                f"the request body is not shown: it is binary, {snapshot.req_len} bytes"
+                            )
+                        else:
+                            try:
+                                request_body = raw.decode("utf-8", errors="strict")
+                            except UnicodeDecodeError:
+                                notes.append(
+                                    f"the request body is not shown: it is binary, {snapshot.req_len} bytes"
+                                )
+
+            identity_names: list[str] = []
+            canonical = {
+                "cookie": "Cookie",
+                "authorization": "Authorization",
+                "x-api-key": "X-Api-Key",
+                "x-auth-token": "X-Auth-Token",
+                "x-access-token": "X-Access-Token",
+                "x-csrf-token": "X-Csrf-Token",
+            }
+            for line in (snapshot.req_head or "").splitlines():
+                if ":" not in line:
+                    continue
+                name = line.split(":", 1)[0].strip().lower()
+                header_name = canonical.get(name)
+                if header_name and header_name not in identity_names:
+                    identity_names.append(header_name)
+            identity = (
+                "the request is sent as the identity of its "
+                + ", ".join(identity_names)
+                + " header; the value may have expired"
+                if identity_names
+                else "none: the request carried no credential header"
+            )
+            exchange = {
+                "method": snapshot.method,
+                "url": snapshot.url,
+                "request_head": request_head,
+                "identity": identity,
+                "expected_status": response_status(
+                    snapshot.status,
+                    snapshot.resp_head,
+                ),
+            }
+            if request_body:
+                exchange["request_body"] = request_body
+            if notes:
+                exchange["request_note"] = "; ".join(notes)
+            exchanges.append(exchange)
+
+        return {
+            "clean_room": True,
+            "exchanges": exchanges,
+            "expected": {"response_contains": list(record.quotes)},
+            "constraints": context["current_constraints"],
         }
 
     async def fail_pending_for_conversation(
