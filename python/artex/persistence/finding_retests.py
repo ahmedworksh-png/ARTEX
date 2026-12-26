@@ -59,6 +59,10 @@ class FindingRetest:
     finished_at: datetime | None
     snapshot: Any = None
 
+    def initial_message(self) -> str:
+        """Return the immutable first prompt for the retest conversation."""
+        return _initial_message(self.finding_id, self.notes)
+
 
 @dataclass(frozen=True, slots=True)
 class ActiveFindingRetest:
