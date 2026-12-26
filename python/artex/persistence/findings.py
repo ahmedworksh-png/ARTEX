@@ -128,6 +128,15 @@ class FindingStore:
         async with self.database.acquire() as c: row=await c.fetchrow(_SELECT+" WHERE f.id=$1",finding_id)
         return _record(row) if row is not None else None
 
+    async def extract_lessons_for_task(self, task_id: int) -> int:
+        """Rebuild evidence-gated RSI lessons for one task."""
+        from artex.persistence.lessons import extract_lessons_for_task_tx
+
+        if isinstance(task_id, bool) or not isinstance(task_id, int) or task_id <= 0:
+            raise ValueError("task_id must be a positive integer")
+        async with self.database.transaction() as connection:
+            return await extract_lessons_for_task_tx(connection, task_id)
+
     async def set_status_with_notify(
         self,
         finding_id: int,
