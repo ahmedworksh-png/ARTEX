@@ -22,13 +22,15 @@ class ActivityRecord:
     is_error: bool = False
     summary: str = ""
     detail: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Any = field(default_factory=dict)
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
     created_at: datetime | None = None
     main_seg: int | None = None
+    source_task_id: int = 0
+    inherited: bool = False
 
 
 class ActivityOutboxError(RuntimeError):
@@ -57,7 +59,10 @@ def _encode_activity(activity: ActivityRecord) -> str:
         "is_error": activity.is_error,
         "summary": activity.summary,
         "detail": activity.detail,
-        "metadata": activity.metadata or {},
+        "metadata": activity.metadata if activity.metadata is not None else {},
+        "created_at": activity.created_at.isoformat() if activity.created_at else None,
+        "source_task_id": activity.source_task_id,
+        "inherited": activity.inherited,
         "input_tokens": activity.input_tokens,
         "output_tokens": activity.output_tokens,
         "cache_read_tokens": activity.cache_read_tokens,
@@ -76,9 +81,13 @@ def _decode_activity(raw: object) -> ActivityRecord:
         raise ValueError("activity outbox payload is not JSON")
     if not isinstance(payload, dict):
         raise ValueError("activity outbox payload must be an object")
-    metadata = payload.get("metadata") or {}
-    if not isinstance(metadata, dict):
-        raise ValueError("activity metadata must be a JSON object")
+    metadata = payload.get("metadata") if payload.get("metadata") is not None else {}
+    raw_created_at = payload.get("created_at")
+    created_at = None
+    if raw_created_at:
+        if not isinstance(raw_created_at, str):
+            raise ValueError("activity created_at must be an ISO timestamp")
+        created_at = datetime.fromisoformat(raw_created_at.replace("Z", "+00:00"))
     return ActivityRecord(
         id=int(payload.get("id") or 0),
         node_id=payload.get("node_id"),
@@ -90,6 +99,9 @@ def _decode_activity(raw: object) -> ActivityRecord:
         summary=str(payload.get("summary") or ""),
         detail=str(payload.get("detail") or ""),
         metadata=metadata,
+        created_at=created_at,
+        source_task_id=int(payload.get("source_task_id") or 0),
+        inherited=bool(payload.get("inherited", False)),
         input_tokens=payload.get("input_tokens"),
         output_tokens=payload.get("output_tokens"),
         cache_read_tokens=payload.get("cache_read_tokens"),
@@ -102,9 +114,7 @@ async def _append_activity(
     connection: _Connection, exploration_id: int, activity: ActivityRecord
 ) -> int:
     metadata = activity.metadata or {}
-    if not isinstance(metadata, dict):
-        raise ActivityOutboxError("activity metadata must be an object")
-    metadata_json = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
+    metadata_json = json.dumps(metadata if metadata is not None else {}, ensure_ascii=False, separators=(",", ":"))
     value = await connection.fetchval(
         """
         INSERT INTO activity(

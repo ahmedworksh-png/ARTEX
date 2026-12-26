@@ -15,14 +15,27 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
 6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
-7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.\n8. `13ea7a53` — original PostgreSQL schema and all 49 migrations copied unchanged, plus async pool, advisory-lock startup and checksum-verified migration runner. PostgreSQL 16 schema/migration integration passed; the same run's wheel build failed on duplicate SQL asset inclusion, fixed in `abef6cba`.\n9. `ad72d2a2` — first async ExplorationStore methods for task constraints, launch options, intent references, open-intent rollback and facts by subtype.\n10. `af43c531` — atomic graph node/anchor/edge writes, root/node access, state/goal updates, intent counters and kind pagination.\n11. `dfabbf43` — batch node lookup, edge traversal around selected nodes, and intent-yielded fact queries.\n12. `4d5adfef` — 90-second intent claim lease, 15-second heartbeat, atomic claims, paused-intent claims, expiry/reclaim and fenced settlement.\n13. `2a3f35dd` — scheduled intent normalization with nanosecond retention, ready-frontier pagination, active/open-goal checks, goal fingerprints and full kind-page collection.\n14. `e58b7781` — atomic operator goal waiver/sign-off, abandoned-goal count, goal deletion and node-kind stats.\n15. `7cf269dc` — transactional soft-delete for live intents, retaining graph lineage and removing side-question sessions.\n16. `e23697af` — exclusive-descendant CancelIntent graph deletion with protected/shared-node preservation and exactly-once daily token-meter rollup; PostgreSQL graph-cancellation integration coverage added in the follow-up commit.\n17. `2124aa90` — task egress grant resolution and company egress snapshots restricted to operator-approved rules, with real PostgreSQL freeze semantics tests.\n18. `9ec32ee9` — live direct-source relation lookup, task ownership lookup, and source-aware node reads with terminal-intent-only inheritance. A PostgreSQL 16 integration test covers direct-source resolution and active-intent filtering.\n19. `TBD` — durable ActivityOutbox enqueue/replay, detail preservation, row-lock deduplication, savepoint retry and bounded drop after five attempts.
+7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.
+8. `13ea7a53` — original PostgreSQL schema and all 49 migrations copied unchanged, plus async pool, advisory-lock startup and checksum-verified migration runner. PostgreSQL 16 schema/migration integration passed; the same run's wheel build failed on duplicate SQL asset inclusion, fixed in `abef6cba`.
+9. `ad72d2a2` — first async ExplorationStore methods for task constraints, launch options, intent references, open-intent rollback and facts by subtype.
+10. `af43c531` — atomic graph node/anchor/edge writes, root/node access, state/goal updates, intent counters and kind pagination.
+11. `dfabbf43` — batch node lookup, edge traversal around selected nodes, and intent-yielded fact queries.
+12. `4d5adfef` — 90-second intent claim lease, 15-second heartbeat, atomic claims, paused-intent claims, expiry/reclaim and fenced settlement.
+13. `2a3f35dd` — scheduled intent normalization with nanosecond retention, ready-frontier pagination, active/open-goal checks, goal fingerprints and full kind-page collection.
+14. `e58b7781` — atomic operator goal waiver/sign-off, abandoned-goal count, goal deletion and node-kind stats.
+15. `7cf269dc` — transactional soft-delete for live intents, retaining graph lineage and removing side-question sessions.
+16. `e23697af` — exclusive-descendant CancelIntent graph deletion with protected/shared-node preservation and exactly-once daily token-meter rollup; PostgreSQL graph-cancellation integration coverage added in the follow-up commit.
+17. `2124aa90` — task egress grant resolution and company egress snapshots restricted to operator-approved rules, with real PostgreSQL freeze semantics tests.
+18. `9ec32ee9` — live direct-source relation lookup, task ownership lookup, and source-aware node reads with terminal-intent-only inheritance. A PostgreSQL 16 integration test covers direct-source resolution and active-intent filtering.
+19. `TBD` — durable ActivityOutbox enqueue/replay, detail preservation, row-lock deduplication, savepoint retry and bounded drop after five attempts.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
 - GitHub Actions run `51930008954` passed 109 tests, Python compilation, PostgreSQL 16 schema plus 49 migrations/restart, and wheel packaging. CI for scheduled-frontier and operator-goal work is pending.
-- Python bytecode compilation passed.\n- GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
+- Python bytecode compilation passed.
+- GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
 ## Important limitations

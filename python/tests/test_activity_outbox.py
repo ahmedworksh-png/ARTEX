@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import pytest
 
@@ -33,6 +34,9 @@ def test_activity_outbox_payload_round_trips_full_detail_and_token_fields():
         cache_read_tokens=2,
         cache_write_tokens=1,
         main_seg=4,
+        created_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+        source_task_id=91,
+        inherited=True,
     )
     restored = _decode_activity(_encode_activity(activity))
     assert restored == activity
