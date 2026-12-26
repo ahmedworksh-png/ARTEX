@@ -21,6 +21,7 @@ from artex.persistence.triage import (
 )
 from artex.persistence.finding_retests import (
     CLEAN_ROOM_MESSAGE,
+    CLEAN_ROOM_RULES,
     CLEAN_ROOM_NOTES,
     CLEAN_ROOM_PASSED,
     CLEAN_ROOM_SUPERSEDED,
@@ -195,6 +196,7 @@ __all__ = [
     "FindingTaskOwnershipError",
     "set_finding_statuses_with_notify",
     "CLEAN_ROOM_MESSAGE",
+    "CLEAN_ROOM_RULES",
     "CLEAN_ROOM_NOTES",
     "CLEAN_ROOM_PASSED",
     "CLEAN_ROOM_SUPERSEDED",
