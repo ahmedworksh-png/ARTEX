@@ -11,6 +11,7 @@ from artex.agents.clean_room import (
     new_clean_room_marker,
 )
 from artex.agents.goal_proof import GoalProofResult, GoalProofService
+from artex.agents.goal_tools import PROVE_GOAL_DESCRIPTION, create_prove_goal_tool
 from artex.agents.harness import AgentSession, HarnessOptions
 from artex.agents.persistent import PersistentAgentSession
 from artex.agents.retest_runner import (
@@ -19,6 +20,8 @@ from artex.agents.retest_runner import (
 )
 
 __all__ = [
+    "PROVE_GOAL_DESCRIPTION",
+    "create_prove_goal_tool",
     "GoalProofResult",
     "GoalProofService",
     "CleanRoomJudgement",
