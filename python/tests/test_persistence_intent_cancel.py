@@ -175,5 +175,5 @@ def test_cancel_intent_uses_only_yields_and_derived_from_for_downward_walk():
     ]
     store = ExplorationStore(FakeDatabase(conn), 41)
     cleanup = asyncio.run(store.cancel_intent(1))
-    assert cleanup == IntentCleanup(intents=2)
+    assert cleanup == IntentCleanup(intents=2, activities=2)
     assert conn.deleted_nodes == [1, 4]
