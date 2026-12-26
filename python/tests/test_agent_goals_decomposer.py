@@ -15,7 +15,16 @@ from artex.agents.goals import (
     GoalDecompositionNoProvider,
     GoalsDecomposer,
 )
-from artex.llm.models import StreamEvent, StreamEventType, Usage
+from artex.llm.models import (
+    BlockType,
+    ContentBlock,
+    Message,
+    MessageRole,
+    ProviderCompletion,
+    StreamEvent,
+    StreamEventType,
+    Usage,
+)
 
 
 class ScriptedProvider:
@@ -406,12 +415,76 @@ def test_scope_writer_is_not_operator_approval_and_errors_are_returned_per_entry
     assert result["errors"] == {"1": "scope expansion rejected"}
 
 
-def test_validation_errors_and_unsupported_non_streaming_mode_are_explicit():
+class CompleteScriptedProvider:
+    def __init__(self, completions):
+        self.completions = list(completions)
+        self.calls = 0
+        self.requests = []
+
+    async def stream(self, _request):
+        raise AssertionError("stream() must not be used in non-streaming mode")
+        yield
+
+    async def complete(self, request):
+        self.requests.append(request)
+        self.calls += 1
+        if not self.completions:
+            raise AssertionError("provider received more turns than expected")
+        return self.completions.pop(0)
+
+
+def complete_tool_turn(*calls):
+    return ProviderCompletion(
+        message=Message(
+            role=MessageRole.ASSISTANT,
+            content=tuple(
+                ContentBlock(
+                    type=BlockType.TOOL_USE,
+                    id=call_id,
+                    name=name,
+                    input=value,
+                )
+                for call_id, name, value in calls
+            ),
+        ),
+        stop_reason="tool_use",
+        usage=Usage(input_tokens=6, output_tokens=3),
+    )
+
+
+def complete_text_turn(text):
+    return ProviderCompletion(
+        message=Message(
+            role=MessageRole.ASSISTANT,
+            content=(ContentBlock.text_block(text),),
+        ),
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=2, output_tokens=1),
+    )
+
+
+def test_validation_errors_and_non_streaming_mode_are_explicitly_supported():
     with pytest.raises(GoalDecompositionNoProvider):
         run(GoalsDecomposer(None, FakeExploration()).decompose("a goal"))
     with pytest.raises(GoalDecompositionEmptyInput):
         run(GoalsDecomposer(ScriptedProvider([]), FakeExploration()).decompose("  "))
-    with pytest.raises(GoalDecompositionModeUnsupported):
-        run(GoalsDecomposer(ScriptedProvider([]), FakeExploration()).decompose(
-            "A goal", non_streaming=True
-        ))
+
+    store = FakeExploration()
+    provider = CompleteScriptedProvider([
+        complete_tool_turn((
+            "c1",
+            "set_goals",
+            {"goals": [{"text": "Demonstrate broken object ownership"}]},
+        )),
+        complete_text_turn("The structured result is recorded."),
+    ])
+    result = run(GoalsDecomposer(provider, store).decompose(
+        "Demonstrate broken object ownership.",
+        non_streaming=True,
+    ))
+    assert result.goals == (
+        type(result.goals[0])("Demonstrate broken object ownership", ""),
+    )
+    assert result.attempts == 1
+    assert provider.calls == 2
+    assert all(request.tools for request in provider.requests)
