@@ -113,6 +113,14 @@ from artex.persistence.goal_revalidation import (
     TrafficExchangeNotFound,
     reopen_goals_proved_by_node_tx,
 )
+from artex.persistence.task_scope import (
+    TaskScopeError,
+    TaskScopeRecord,
+    TaskScopeStore,
+    domain_key,
+    normalize_android_package,
+    root_domain,
+)
 from artex.persistence.traffic_locks import (
     ACTIVE_ARCHIVE_STATES,
     ARCHIVE_FAILED,
@@ -221,6 +229,12 @@ __all__ = [
     "MAX_NEGATIVE_CONTROL_RUNES",
     "MAX_RETEST_EVIDENCE_BYTES",
     "MAX_RETEST_SUMMARY_BYTES",
+    "TaskScopeError",
+    "TaskScopeRecord",
+    "TaskScopeStore",
+    "domain_key",
+    "normalize_android_package",
+    "root_domain",
     "FindingProofCheck",
     "FindingProofFence",
     "FindingProofVerificationError",
