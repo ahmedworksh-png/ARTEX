@@ -177,3 +177,98 @@ async def test_get_finding_traffic_validates_id_before_database_access():
             await store.get(bad)
 
     assert connection.calls == []
+
+
+@pytest.mark.asyncio
+async def test_stage_findings_export_copies_bodies_and_returns_frozen_metadata(tmp_path):
+    import hashlib
+    from artex.evidence.store import EvidenceBlobStore
+
+    request_body = b'{"order_id":7}'
+    response_body = b'{"owner_id":99}'
+    request_hash = hashlib.sha256(request_body).hexdigest()
+    response_hash = hashlib.sha256(response_body).hexdigest()
+    box = SecretBox(b"q" * 32)
+    row = _row(box)
+    row["req_hash"] = request_hash
+    row["resp_hash"] = response_hash
+    row["req_len"] = len(request_body)
+    row["resp_len"] = len(response_body)
+    version = {
+        "evidence_version": 6,
+        "report_evidence_version": 5,
+        "report": "## Overview\\n\\nStored report body.",
+    }
+    connection = FakeConnection(version=version, rows=(row,))
+    database = FakeDatabase(connection, box)
+    source = EvidenceBlobStore(tmp_path / "source")
+    source.write_body(request_body, len(request_body), request_hash)
+    source.write_body(response_body, len(response_body), response_hash)
+    store = FindingTrafficStore(database)
+    original = {"id": 7, "name": "BOLA", "severity": "high"}
+
+    staged = await store.stage_findings_export(
+        [original],
+        source,
+        str(tmp_path / "staged"),
+    )
+
+    assert staged[0]["name"] == "BOLA"
+    assert staged[0]["traffic_count"] == 1
+    assert staged[0]["evidence_version"] == 6
+    assert staged[0]["report_evidence_version"] == 5
+    assert staged[0]["report"] == version["report"]
+    assert staged[0]["traffic_bindings"][0].snapshot.req_head.startswith("POST /orders/7")
+    assert original == {"id": 7, "name": "BOLA", "severity": "high"}
+    assert connection.calls[0][2] == (FINDING_EVIDENCE_LOCK_KEY,)
+    staged_store = EvidenceBlobStore(tmp_path / "staged")
+    assert staged_store.body_path(request_hash).read_bytes() == request_body
+    assert staged_store.body_path(response_hash).read_bytes() == response_body
+
+
+@pytest.mark.asyncio
+async def test_export_findings_zip_contains_frozen_report_and_verified_raw_bodies(tmp_path):
+    import hashlib
+    import io
+    import zipfile
+    from artex.evidence.store import EvidenceBlobStore
+
+    request_body = b'GET /orders/7 HTTP/1.1\\r\\n'
+    response_body = b'HTTP/1.1 200 OK\\r\\n{"owner_id":99}'
+    request_hash = hashlib.sha256(request_body).hexdigest()
+    response_hash = hashlib.sha256(response_body).hexdigest()
+    box = SecretBox(b"z" * 32)
+    row = _row(box)
+    row["req_hash"] = request_hash
+    row["resp_hash"] = response_hash
+    row["req_len"] = len(request_body)
+    row["resp_len"] = len(response_body)
+    connection = FakeConnection(
+        version={
+            "evidence_version": 10,
+            "report_evidence_version": 10,
+            "report": "## Overview\\n\\nThe bound response disclosed another account's record.",
+        },
+        rows=(row,),
+    )
+    source = EvidenceBlobStore(tmp_path / "source")
+    source.write_body(request_body, len(request_body), request_hash)
+    source.write_body(response_body, len(response_body), response_hash)
+
+    raw = await FindingTrafficStore(FakeDatabase(connection, box)).export_findings_zip(
+        [{"id": 7, "name": "BOLA", "severity": "high", "vulnclass": "cwe-639"}],
+        source,
+        str(tmp_path / "export"),
+        datetime(2026, 12, 26, 13, 0, tzinfo=timezone.utc),
+    )
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names = set(archive.namelist())
+        assert "high_BOLA_7.md" in names
+        assert "evidence/7/81/request.bin" in names
+        assert "evidence/7/81/response.bin" in names
+        assert archive.read("evidence/7/81/request.bin") == request_body
+        assert archive.read("evidence/7/81/response.bin") == response_body
+        assert archive.testzip() is None
+        markdown = archive.read("high_BOLA_7.md").decode("utf-8")
+        assert "The bound response disclosed another account's record." in markdown
+        assert "Authorization: Bearer token" in markdown
