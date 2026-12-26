@@ -10,6 +10,7 @@ from artex.agents.clean_room import (
     finding_runs_in_browser,
     new_clean_room_marker,
 )
+from artex.agents.goal_proof import GoalProofResult, GoalProofService
 from artex.agents.harness import AgentSession, HarnessOptions
 from artex.agents.persistent import PersistentAgentSession
 from artex.agents.retest_runner import (
@@ -18,6 +19,8 @@ from artex.agents.retest_runner import (
 )
 
 __all__ = [
+    "GoalProofResult",
+    "GoalProofService",
     "CleanRoomJudgement",
     "CleanRoomRun",
     "CleanRoomSessionRegistry",
