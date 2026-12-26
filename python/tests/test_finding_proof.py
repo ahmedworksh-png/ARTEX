@@ -432,3 +432,236 @@ def test_proof_fence_rejects_boolean_and_invalid_values():
         with pytest.raises(ValueError):
             import asyncio
             asyncio.run(link_and_mark_goal_met(database, 1, 1, 1, bad))
+
+
+@pytest.mark.asyncio
+async def test_postgres_finding_proof_verification_and_goal_fence(tmp_path):
+    import hashlib
+    import os
+    import uuid
+    from datetime import datetime, timezone
+
+    from artex.persistence import (
+        Database,
+        FindingProofFence,
+        PreparedTrafficEvidence,
+        RecordFindingInput,
+        TrafficEvidenceSnapshot,
+    )
+    from artex.domain.traffic import TrafficRef
+    from artex.evidence.snapshot import traffic_snapshot_id
+
+    dsn = os.getenv("ARTEX_TEST_POSTGRES_DSN", "").strip()
+    if not dsn:
+        pytest.skip("ARTEX_TEST_POSTGRES_DSN is not configured")
+    database = await Database.open(dsn, min_size=1, max_size=5)
+    exploration_id = task_id = intent_id = finding_id = node_id = goal_id = asset_id = 0
+    try:
+        suffix = uuid.uuid4().hex[:12]
+        host = f"proof-{suffix}.example.test"
+        exploration_id = await database.create_exploration(
+            f"finding-proof-{suffix}",
+            "prove traffic evidence before closing a goal",
+        )
+        async with database.acquire() as connection:
+            task_id = int(await connection.fetchval(
+                """
+                INSERT INTO tasks(name,description,goal,exploration_id)
+                VALUES($1,'proof integration fixture','verify proof',$2)
+                RETURNING id
+                """,
+                f"finding-proof-task-{suffix}",
+                exploration_id,
+            ))
+            asset_id = int(await connection.fetchval(
+                """
+                INSERT INTO assets(type,task_ids,domain,url,service_type)
+                VALUES('service',ARRAY[$1]::bigint[],$2,$3,'http')
+                RETURNING id
+                """,
+                task_id,
+                host,
+                f"https://{host}/",
+            ))
+
+        store = database.exploration(exploration_id)
+        goal_id = await store.add_node(
+            "goal",
+            {"text": "prove cross-account order access"},
+            5,
+            "open",
+            "goals",
+        )
+        intent_id = await store.add_node(
+            "intent",
+            {"summary": "inspect order ownership"},
+            5,
+            "open",
+            "planner",
+        )
+        request = b"GET /orders/7 HTTP/1.1\r\nHost: " + host.encode() + b"\r\n"
+        response = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+        snapshot = TrafficEvidenceSnapshot(
+            id="",
+            source_traffic_id=f"capture-{suffix}-proof",
+            captured_at=1700000000,
+            url=f"https://{host}/orders/7",
+            method="GET",
+            status=200,
+            content_type="application/json",
+            req_head=f"GET /orders/7 HTTP/1.1\r\nHost: {host}\r\n",
+            resp_head="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n",
+            req_hash=hashlib.sha256(request).hexdigest(),
+            resp_hash=hashlib.sha256(response).hexdigest(),
+            req_len=len(request),
+            resp_len=len(response),
+            created_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+        )
+        snapshot = TrafficEvidenceSnapshot(
+            **{
+                key: getattr(snapshot, key)
+                for key in snapshot.__dataclass_fields__
+                if key != "id"
+            },
+            id=traffic_snapshot_id(snapshot),
+        )
+        prepared = PreparedTrafficEvidence(
+            TrafficRef(snapshot.source_traffic_id, "proof", "verified proof"),
+            snapshot,
+        )
+        recorded = await store.record_finding(
+            RecordFindingInput(
+                task_id=task_id,
+                exploration_id=exploration_id,
+                intent_id=intent_id,
+                vuln_class="idor",
+                name="Cross-account order access",
+                severity="high",
+                summary="The API returned another account's order.",
+                evidence="The victim order was returned to a second account.",
+                worker="proof-integration",
+                asset_ids=(asset_id,),
+            ),
+            prepared=(prepared,),
+        )
+        finding_id = recorded.finding_id
+        node_id = recorded.node_id
+
+        check = await store.verify_finding_proof_for_node(
+            node_id,
+            lambda traffic_id: traffic_id == snapshot.source_traffic_id,
+        )
+        assert check.proven is True
+        assert check.finding_id == finding_id
+        assert check.evidence_version == recorded.traffic.version
+        assert check.proof_traffic_ids == (snapshot.source_traffic_id,)
+
+        marked = await store.link_and_mark_goal_met(
+            node_id,
+            goal_id,
+            fence=FindingProofFence(check.finding_id, check.evidence_version),
+        )
+        assert marked is True
+        goal = await store.get_node(goal_id)
+        assert goal is not None and goal.state == "met"
+
+        # A new binding changes the version. The old proof check must no longer
+        # authorize another goal closure.
+        baseline_snapshot = TrafficEvidenceSnapshot(
+            id="",
+            source_traffic_id=f"capture-{suffix}-baseline",
+            captured_at=1700000001,
+            url=f"https://{host}/orders/7",
+            method="GET",
+            status=200,
+            content_type="application/json",
+            req_head=f"GET /orders/7 HTTP/1.1\r\nHost: {host}\r\n",
+            resp_head="HTTP/1.1 200 OK\r\n",
+            req_hash=hashlib.sha256(request).hexdigest(),
+            resp_hash=hashlib.sha256(response).hexdigest(),
+            req_len=len(request),
+            resp_len=len(response),
+            created_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+        )
+        baseline_snapshot = TrafficEvidenceSnapshot(
+            **{
+                key: getattr(baseline_snapshot, key)
+                for key in baseline_snapshot.__dataclass_fields__
+                if key != "id"
+            },
+            id=traffic_snapshot_id(baseline_snapshot),
+        )
+        baseline = PreparedTrafficEvidence(
+            TrafficRef(baseline_snapshot.source_traffic_id, "baseline", "control"),
+            baseline_snapshot,
+        )
+        await database.finding_traffic_store().add_bindings(
+            finding_id,
+            check.evidence_version,
+            (baseline,),
+        )
+
+        stale_mark = await store.link_and_mark_goal_met(
+            node_id,
+            goal_id,
+            fence=FindingProofFence(check.finding_id, check.evidence_version),
+        )
+        assert stale_mark is False
+        latest_goal = await store.get_node(goal_id)
+        assert latest_goal is not None and latest_goal.state == "met"
+    finally:
+        async with database.acquire() as connection:
+            if finding_id:
+                await connection.execute(
+                    "DELETE FROM notification_events WHERE finding_id=$1",
+                    finding_id,
+                )
+                await connection.execute(
+                    "DELETE FROM finding_traffic_bindings WHERE finding_id=$1",
+                    finding_id,
+                )
+                await connection.execute(
+                    "DELETE FROM findings WHERE id=$1",
+                    finding_id,
+                )
+            if node_id:
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                    node_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_anchors WHERE node_id=$1",
+                    node_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1",
+                    node_id,
+                )
+            if goal_id:
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                    goal_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1",
+                    goal_id,
+                )
+            if intent_id:
+                await connection.execute(
+                    "DELETE FROM exploration_edges WHERE src_id=$1 OR dst_id=$1",
+                    intent_id,
+                )
+                await connection.execute(
+                    "DELETE FROM exploration_nodes WHERE id=$1",
+                    intent_id,
+                )
+            if asset_id:
+                await connection.execute("DELETE FROM assets WHERE id=$1", asset_id)
+            if task_id:
+                await connection.execute("DELETE FROM tasks WHERE id=$1", task_id)
+            if exploration_id:
+                await connection.execute(
+                    "DELETE FROM explorations WHERE id=$1",
+                    exploration_id,
+                )
+        await database.close()
