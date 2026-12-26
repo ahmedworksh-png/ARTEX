@@ -126,6 +126,7 @@ class FakeDatabase:
             id=77,
             vulnclass="idor",
             summary="The API returned an invoice to a second account.",
+            task_id=9,
         )
 
     def finding_traffic_store(self):
@@ -200,6 +201,7 @@ async def test_runner_executes_conversation_bound_clean_room_session_and_settles
         traffic_enabled=False,
         on_event=emitted.append,
         session_factory=session_factory,
+        scope_tools=lambda tools, task_id, owner: tools,
     )
 
     result = await runner.run(51)
@@ -238,6 +240,7 @@ async def test_runner_rejects_second_start_and_agent_completion_without_verdict(
         blob_store=object(),
         browser_mcp_name="playwright",
         session_factory=lambda **kwargs: FakeSession(kwargs["tools"]),
+        scope_tools=lambda tools, task_id, owner: tools,
     )
     with pytest.raises(RuntimeError, match="cannot start from status"):
         await runner.run(51)
@@ -285,6 +288,7 @@ async def test_runner_fails_closed_when_source_finding_cannot_be_loaded():
             kwargs["tools"],
             verdict="reproduced",
         ),
+        scope_tools=lambda tools, task_id, owner: tools,
     )
 
     result = await runner.run(51)
