@@ -1,5 +1,13 @@
 """Typed ARTEX domain records and authorization primitives."""
 
+from artex.domain.cors import (
+    CORSProofError,
+    is_cors_finding,
+    parse_stored_headers,
+    validate_browser_origin,
+    validate_cors_proof,
+    validate_cors_proof_heads,
+)
 from artex.domain.findings import (
     FINDING_STATUSES, REPORT_STATES, SEVERITIES, VERIFICATION_STATUSES,
     FindingQuality, normalize_severity, resolve_finding_name, severity_rank,
@@ -25,6 +33,8 @@ __all__ = [
     "normalize_severity", "resolve_finding_name", "severity_rank",
     "valid_finding_status", "valid_report_state", "valid_severity",
     "valid_verification_status", "normalize_target_host",
+    "CORSProofError", "is_cors_finding", "parse_stored_headers",
+    "validate_browser_origin", "validate_cors_proof", "validate_cors_proof_heads",
     "DEFAULT_TRAFFIC_ROLE", "TRAFFIC_ROLES", "TrafficRef", "TrafficReferenceError",
     "callback_path", "callback_receipt", "explicit_proof_traffic_role",
     "format_bigint_array", "normalize_traffic_refs", "proof_bearing_traffic_role",
