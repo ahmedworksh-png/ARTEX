@@ -153,7 +153,7 @@ def test_replay_captured_rejects_missing_owner_invalid_urls_and_naive_time(tmp_p
         store.replay_captured("GET", "https://api.example.test/a", " ", _since())
     with pytest.raises(ValueError, match="usable HTTP URL"):
         store.replay_captured("GET", "javascript:alert(1)", "retest-51", _since())
-    with pytest.raises(ValueError, match="usable HTTP URL"):
+    with pytest.raises(ValueError, match="invalid percent escape"):
         store.replay_captured("GET", "https://api.example.test/%ZZ", "retest-51", _since())
     with pytest.raises(ValueError, match="offset-aware"):
         store.replay_captured(
