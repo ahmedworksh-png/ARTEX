@@ -118,7 +118,8 @@ def profile_by_name(name: str, *, user_agent: str | None = None) -> tuple[Profil
     if profile is None:
         return Profile(name="off"), False
     if user_agent is None:
-        user_agent = os.getenv("ARTEX_TARGET_USER_AGENT", "").strip()
+        user_agent = os.getenv("ARTEX_TARGET_USER_AGENT", "")
+    user_agent = user_agent.strip()
     if any(ord(char) < 32 or ord(char) == 127 for char in user_agent):
         user_agent = ""
     values = {
@@ -333,8 +334,22 @@ class Governor:
             state.slots.release()
 
     async def wait(self, host: str) -> None:
-        lease = await self.acquire(host)
-        await lease.release()
+        """Pace and count a request without taking an in-flight slot.
+
+        This mirrors the Go Governor.Wait path used by transports that own
+        their concurrency separately. A cancelled wait remains counted and
+        keeps its reservation so later requests do not jump ahead of it.
+        """
+        if self.off:
+            return
+        async with self._lock:
+            state = self._state_locked(host)
+            wait, _, _ = self._reserve_locked(state)
+        try:
+            await self._sleep(max(wait + self._jitter(), 0.0))
+        finally:
+            async with self._lock:
+                state.sent += 1
 
     async def do(self, url: str, operation: Callable[[], Awaitable[Any] | Any]) -> Any:
         """Govern one send for wrappers such as WebFetch that hide the response."""
