@@ -79,6 +79,37 @@ The finding's triage, severity and verification state are not changed by this
 merge. A previously written report naturally becomes stale because the evidence
 version has changed.
 
+## Atomic finding recording and task counterevidence
+
+`ExplorationStore.record_finding` creates the finding node, asset anchors,
+intent-to-finding `yields` edge, standalone findings row, optional notification
+event, and any prepared traffic bindings in one transaction. It checks that the
+task belongs to the selected exploration, that the intent is a writable intent
+in that exploration, and that every asset anchor exists. Notification creation
+is savepoint-isolated: a notification table failure does not discard the
+finding, but any failure in the graph/finding/traffic writes rolls the entire
+operation back.
+
+`ExplorationStore.append_finding_counterevidence_for_task` locks the evidence
+scope and the finding's owning task, rejects cross-task updates, trims notes,
+and suppresses a note already present in the counterevidence text.
+
+## Finding proof and version-fenced goal completion
+
+`ExplorationStore.verify_finding_proof_for_node` resolves the finding's
+current evidence version, bound traffic references and linked assets. A proof
+must use an explicit proof/verification role, or supporting fallback when no
+explicit proof exists. Baseline is never proof. The capture adapter must confirm
+that each selected traffic exchange still exists, and the snapshot host must
+match a linked asset host/domain/root domain/IP.
+
+`ExplorationStore.verify_and_link_finding_proof` carries the verification's
+evidence version into a `FindingProofFence`. The subsequent transaction obtains
+the global evidence lock and locks the finding row; if the evidence version
+changed or the finding entered false-positive/duplicate/ignored triage, it
+refuses to insert the `proves` edge or mark the goal met. If the goal does not
+exist in the selected exploration, the attempted edge is rolled back too.
+
 ## Reading, installing and exporting bindings
 
 `FindingTrafficStore.get` and `get_binding` read the finding's evidence versions
