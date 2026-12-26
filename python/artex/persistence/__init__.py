@@ -100,5 +100,7 @@ __all__ = [
     "TaskLaunchOptions",
     "apply_migrations",
     "load_migrations",
+    "SECRET_COLUMNS",
+    "initialize_secrets",
     "validate_migration_history",
 ]
