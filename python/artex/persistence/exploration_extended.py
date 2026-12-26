@@ -219,6 +219,28 @@ def _inherited_intent_terminal(state: str) -> bool:
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
+    async def record_finding(
+        self,
+        item: Any,
+        *,
+        refs: tuple[Any, ...] | list[Any] = (),
+        preparer: Any = None,
+        prepared: tuple[Any, ...] | list[Any] | None = None,
+    ) -> Any:
+        """Atomically record a graph finding, anchors, intent edge and traffic."""
+        from artex.persistence.recording import FindingRecorder, RecordFindingInput
+
+        if not isinstance(item, RecordFindingInput):
+            raise TypeError("item must be RecordFindingInput")
+        if item.exploration_id not in (0, self.exploration_id):
+            raise ValueError("record input exploration_id does not match this store")
+        return await FindingRecorder(self.database, self.exploration_id).record(
+            item,
+            refs=refs,
+            preparer=preparer,
+            prepared=prepared,
+        )
+
     async def root(self) -> tuple[str, str]:
         async with self.database.acquire() as connection:
             row = await connection.fetchrow(
