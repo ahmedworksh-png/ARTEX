@@ -189,6 +189,33 @@ def _token_rollup(rows: list[Any]) -> tuple[TokenUsageBucket, ...]:
     )
 
 
+
+
+@dataclass(frozen=True, slots=True)
+class TaskSource:
+    task_id: int
+    exploration_id: int
+    description: str
+    goal: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class DirectSourceStore:
+    task: TaskSource
+    store: Any
+
+
+@dataclass(frozen=True, slots=True)
+class SourcedNode:
+    node: Node
+    source_task_id: int | None = None
+    inherited: bool = False
+
+
+def _inherited_intent_terminal(state: str) -> bool:
+    return state in {"done", "blocked", "exhausted", "stopped"}
+
 class ExplorationStore(_ExplorationStore):
     """Exploration store with atomic node/anchor/edge writes and graph reads."""
 
@@ -974,4 +1001,82 @@ class ExplorationStore(_ExplorationStore):
 
         return cleanup
 
+    async def direct_source_stores(self) -> tuple[DirectSourceStore, ...]:
+        """Resolve live direct task sources only; never recursively expand them."""
+        async with self.database.acquire() as connection:
+            rows = await connection.fetch(
+                """SELECT source.id, source.exploration_id, source.description,
+                          source.goal, source.status
+                   FROM tasks AS owner
+                   JOIN task_relations AS relation ON relation.task_id=owner.id
+                   JOIN tasks AS source
+                     ON source.id=relation.source_task_id AND source.deleted_at IS NULL
+                   WHERE owner.exploration_id=$1 AND owner.deleted_at IS NULL
+                   ORDER BY relation.created_at, source.id""",
+                self.exploration_id,
+            )
+        return tuple(
+            DirectSourceStore(
+                task=TaskSource(
+                    task_id=int(row[0]),
+                    exploration_id=int(row[1]),
+                    description=str(row[2] or ""),
+                    goal=str(row[3] or ""),
+                    status=str(row[4] or ""),
+                ),
+                store=type(self)(self.database, int(row[1])),
+            )
+            for row in rows
+        )
+
+    async def task_id(self) -> int:
+        """Return the non-deleted task bound to this exploration, or zero."""
+        async with self.database.acquire() as connection:
+            value = await connection.fetchval(
+                "SELECT id FROM tasks WHERE exploration_id=$1 AND deleted_at IS NULL",
+                self.exploration_id,
+            )
+        return int(value) if value is not None else 0
+
+    async def list_by_kind_with_sources(
+        self, kind: str, limit: int = 0
+    ) -> tuple[SourcedNode, ...]:
+        """Return local nodes plus nodes from each direct source in relation order.
+
+        Limits apply independently to each exploration. Inherited in-flight intents
+        are excluded: source intent data is exposed only after a terminal outcome.
+        """
+        local_nodes = await self.list_by_kind(kind, limit)
+        output = [SourcedNode(node=node) for node in local_nodes]
+        for source in await self.direct_source_stores():
+            nodes = await source.store.list_by_kind(kind, limit)
+            for node in nodes:
+                if kind == "intent" and not _inherited_intent_terminal(node.state):
+                    continue
+                output.append(
+                    SourcedNode(
+                        node=node,
+                        source_task_id=source.task.task_id,
+                        inherited=True,
+                    )
+                )
+        return tuple(output)
+
+    async def get_node_with_sources(self, node_id: int) -> SourcedNode | None:
+        """Resolve a node locally first, then in direct source explorations."""
+        local = await self.get_node(node_id)
+        if local is not None:
+            return SourcedNode(node=local)
+        for source in await self.direct_source_stores():
+            node = await source.store.get_node(node_id)
+            if node is None:
+                continue
+            if node.kind == "intent" and not _inherited_intent_terminal(node.state):
+                continue
+            return SourcedNode(
+                node=node,
+                source_task_id=source.task.task_id,
+                inherited=True,
+            )
+        return None
 
