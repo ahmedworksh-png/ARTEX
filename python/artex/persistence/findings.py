@@ -226,6 +226,33 @@ class FindingStore:
                 if row[1] is not None: await _mirror(c,int(row[1]),col,val)
             return str(row[0]),True
 
+    async def update_report_with_verification(
+        self,
+        task_id: int,
+        node_id: int,
+        report: str,
+        poe_level: int,
+        evidence_quotes: Iterable[str],
+        blob_store: Any,
+        *,
+        max_attempts: int = 3,
+    ) -> Any:
+        """Save a task-owned report and POE verification against one evidence version."""
+        from artex.persistence.report_verification import (
+            update_finding_report_with_verification,
+        )
+
+        return await update_finding_report_with_verification(
+            self.database,
+            task_id,
+            node_id,
+            report,
+            poe_level,
+            tuple(evidence_quotes),
+            blob_store,
+            max_attempts=max_attempts,
+        )
+
     async def set_report_by_node_id(self,node_id:int,report:str)->int:
         _positive(node_id,"node_id")
         async with self.database.transaction() as c:
