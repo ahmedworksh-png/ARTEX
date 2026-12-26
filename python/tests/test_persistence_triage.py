@@ -109,7 +109,7 @@ class TriageConnection:
         if "SELECT g.id" in query and "FOR UPDATE" in query:
             self.reopened.append(args[0])
             return []
-        if "SELECT company_id FROM task_scope" in query:
+        if "FROM task_scope" in query and "approved_by_operator=true" in query:
             return []
         if "LEFT JOIN LATERAL" in query:
             return []
