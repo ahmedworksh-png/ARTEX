@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from artex.persistence.database import (
+    Database,
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
     MAX_CONNECT_TIMEOUT_SECONDS,
     MAX_OPEN_CONNECTIONS,

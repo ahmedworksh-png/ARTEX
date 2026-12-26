@@ -138,6 +138,22 @@ class Database:
                         )
                     )
 
+    async def create_exploration(self, description: str, goal: str) -> int:
+        """Create an exploration root and return its generated identifier."""
+        async with self.acquire() as connection:
+            value = await connection.fetchval(
+                "INSERT INTO explorations(description, goal) VALUES ($1, $2) RETURNING id",
+                description,
+                goal,
+            )
+        return int(value)
+
+    def exploration(self, exploration_id: int) -> Any:
+        """Return an exploration-scoped repository handle."""
+        from artex.persistence.exploration_extended import ExplorationStore
+
+        return ExplorationStore(self, exploration_id)
+
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[Any]:
         """Acquire a pooled connection for one operation."""

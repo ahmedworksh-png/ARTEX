@@ -8,10 +8,10 @@ from artex.persistence.database import (
 )
 from artex.persistence.exploration import (
     Constraint,
-    ExplorationStore,
     Node,
     TaskLaunchOptions,
 )
+from artex.persistence.exploration_extended import ExplorationStore
 from artex.persistence.migrations import (
     Migration,
     MigrationError,

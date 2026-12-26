@@ -23,8 +23,9 @@ component reaches its parity gate.
 - Original PostgreSQL schema and all 49 numbered SQL migrations, unchanged from the Go source.
 - Async PostgreSQL pool, session advisory-lock startup, idempotent schema application,
   deadlock retries, transactional migrations and SHA-256 migration history checks.
-- First async ExplorationStore methods for constraints, task launch options,
-  intent reference pagination, guarded open-intent rollback and fact subtype reads.
+- Async ExplorationStore methods for constraints, task launch options, intent
+  reference pagination, guarded open-intent rollback, fact-subtype reads, atomic
+  node/anchor/edge creation, task-scoped node reads and pagination.
 - Contract tests plus an optional PostgreSQL 16 integration test in CI.
 
 ## Not yet a complete ARTEX port

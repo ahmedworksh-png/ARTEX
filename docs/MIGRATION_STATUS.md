@@ -15,7 +15,7 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
 6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
-7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.\n8. `13ea7a53` — original PostgreSQL schema and all 49 migrations copied unchanged, plus async pool, advisory-lock startup and checksum-verified migration runner. PostgreSQL 16 schema/migration integration passed; the same run's wheel build failed on duplicate SQL asset inclusion, fixed in `abef6cba`.\n9. `TBD` — first async ExplorationStore methods for task constraints, launch options, intent references, open-intent rollback and facts by subtype.
+7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.\n8. `13ea7a53` — original PostgreSQL schema and all 49 migrations copied unchanged, plus async pool, advisory-lock startup and checksum-verified migration runner. PostgreSQL 16 schema/migration integration passed; the same run's wheel build failed on duplicate SQL asset inclusion, fixed in `abef6cba`.\n9. `ad72d2a2` — first async ExplorationStore methods for task constraints, launch options, intent references, open-intent rollback and facts by subtype.\n10. `TBD` — atomic graph node/anchor/edge writes, root/node access, state/goal updates, intent counters and kind pagination.
 
 ## Local validation
 
@@ -31,7 +31,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- Most domain-level PostgreSQL repository/store parity and Go DB methods. The first `ExplorationStore` operations now cover constraints, task launch options, intent references, intent rollback and fact-subtype reads.
+- Most domain-level PostgreSQL repository/store parity and Go DB methods. Initial `ExplorationStore` operations now also include atomic graph creation, anchor validation, edge lineage, guarded goal edits, node state updates and paged reads.
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
