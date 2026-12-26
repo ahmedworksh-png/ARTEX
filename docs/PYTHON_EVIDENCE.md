@@ -158,6 +158,36 @@ and the wildcard-with-credentials rejection. The better-proof path applies this
 validator only to CORS findings; a CORS report without valid request Origin and
 response ACAO is not accepted as a qualifying proof.
 
+## Finding triage and RSI lesson lifecycle
+
+`FindingStore.set_status_with_notify`, `set_statuses_with_notify`, and the
+task-scoped bulk variant update triage status inside the evidence advisory
+transaction. The repository locks the owning task and finding, mirrors the new
+status into the graph node, reopens goals when the status invalidates a finding
+proof (false-positive, duplicate or ignored), and writes a notification event
+inside a savepoint. Re-submitting the current status is a no-op and creates no
+notification event. The task-scoped bulk operation rejects a finding owned by
+another task and rolls the whole batch back.
+
+Every changed finding also triggers the deterministic RSI lesson extractor
+inside the same transaction. Positive lessons come from confirmed/resolved/fixed
+findings, negative lessons from false-positive/duplicate/ignored/risk-accepted
+dispositions, and caution lessons from completed retests with fixed or
+inconclusive verdicts. Finding and retest source rows are retained as lesson
+evidence; reversing a disposition withdraws the prior evidence, and a lesson
+is retired only after its last live evidence row is withdrawn. The dedupe key
+is SHA-256 over kind, category/company scope, cue and action. Pending/running
+retests are not treated as outcomes; tasks with multiple approved companies
+retract stale evidence but do not create new company-ambiguous lessons.
+
+`Database.lesson_store()` retrieves only lessons visible to the task's
+operator-approved company scope and category. Company/category-specific lessons
+rank before generic entries, then positive/negative/caution kind and support.
+`render_for_task` produces a Unicode-rune-bounded prompt block that explicitly
+labels lessons as prior evidence, not instructions; it returns only IDs that
+actually fit. `log_usage` records the rendered IDs as `shadow` or `inject`
+so observed-but-not-injected lessons are not confused with prompt-injected ones.
+
 ## Offline verifier
 
 Install the package and invoke:
