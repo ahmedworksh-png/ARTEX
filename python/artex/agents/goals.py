@@ -452,10 +452,6 @@ class GoalsDecomposer:
     ) -> GoalDecompositionResult:
         if self.provider is None:
             raise GoalDecompositionNoProvider("goal decomposition failed: no LLM provider configured")
-        if non_streaming:
-            raise GoalDecompositionModeUnsupported(
-                "the current Python AgentSession uses the normalized streaming provider interface"
-            )
         trimmed_goal = _nonempty_string(goal_text)
         if not trimmed_goal:
             raise GoalDecompositionEmptyInput("goal decomposition requires a non-empty task goal")
@@ -489,6 +485,7 @@ class GoalsDecomposer:
                 permission_mode=PermissionMode.BYPASS,
                 max_turns=8,
                 max_tokens=self.max_tokens,
+                non_streaming=non_streaming,
             ),
         )
         final_text = await self._run_turn(session, user_message)
