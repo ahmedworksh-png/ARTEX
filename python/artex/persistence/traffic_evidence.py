@@ -28,7 +28,6 @@ from artex.config.secrets import (
     TRAFFIC_REQUEST_HEAD,
     TRAFFIC_RESPONSE_HEAD,
     SecretError,
-    SecretError,
     open_secret,
 )
 
