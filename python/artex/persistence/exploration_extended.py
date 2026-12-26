@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from secrets import token_hex
 from typing import Any
 
-
-from secrets import token_hex
 
 INTENT_CLAIM_TTL_SECONDS = 90
 INTENT_CLAIM_HEARTBEAT_SECONDS = 15
