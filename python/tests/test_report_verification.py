@@ -15,6 +15,7 @@ from artex.persistence.report_verification import (
 )
 from artex.persistence.finding_retests import (
     CLEAN_ROOM_PASSED,
+    CLEAN_ROOM_SUPERSEDED,
     CleanRoomRecord,
     CleanRoomRun,
 )
@@ -52,8 +53,6 @@ class ReportConnection:
         return "UPDATE 1"
 
     async def fetchrow(self, query, *args):
-        if "snapshot->'clean_room' AS clean_room" in query:
-            return self.clean_room_runs
         self.calls.append(("fetchrow", query, args))
         if "SELECT id,task_id FROM findings WHERE node_id=$1" in query:
             if self.owner_task is None:
@@ -82,6 +81,12 @@ class ReportConnection:
         if "SELECT task_id,node_id" in query and "FOR UPDATE" in query:
             return {"task_id": self.owner_task, "node_id": self.node_id}
         raise AssertionError(f"unexpected fetchrow: {query}")
+
+    async def fetch(self, query, *args):
+        self.calls.append(("fetch", query, args))
+        if "snapshot->'clean_room' AS clean_room" in query:
+            return list(self.clean_room_runs)
+        raise AssertionError(f"unexpected fetch: {query}")
 
 
 class ReportDatabase:
