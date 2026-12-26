@@ -173,6 +173,12 @@ class Database:
 
         return TaskEgressStore(self)
 
+    def finding_traffic_store(self) -> Any:
+        """Return the transactionally locked repository for finding traffic evidence."""
+        from artex.persistence.traffic_evidence import FindingTrafficStore
+
+        return FindingTrafficStore(self)
+
     def finding_store(self) -> Any:
         """Return the PostgreSQL repository for standalone findings."""
         from artex.persistence.findings import FindingStore
