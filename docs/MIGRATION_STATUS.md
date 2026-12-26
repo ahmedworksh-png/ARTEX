@@ -15,13 +15,13 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 4. `31a90a50` — initial async Norma harness and stream accumulator.
 5. `5fdfc3f3` — native async Anthropic Messages and OpenAI Chat Completions adapters, provider tests, and nonce-based untrusted-output hardening.
 6. `b8cbed91` — transcript-backed resumable session wrapper with tool-result ordering normalization.
-7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.
+7. `718ee326` — configuration loader, PostgreSQL DSN handling, task assessment identity/origin matching and secret redaction, with tests.\n8. `TBD` — original PostgreSQL schema and all 49 migrations copied unchanged, plus async pool, advisory-lock startup and checksum-verified migration runner.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- 75 tests passed locally after configuration, DSN, assessment-identity and redaction tests were added.
+- 87 tests passed locally; 3 tests that require the packaged SQL payload or PostgreSQL server are skipped outside CI. The CI workflow has been expanded to run PostgreSQL 16 integration.
 - Python bytecode compilation passed.\n- GitHub Actions run `51927728351` for commit `ec114923` completed successfully on Ubuntu.
 - Ruff and mypy were not installed in the execution environment, so lint and strict type checking have not been run.
 
@@ -31,7 +31,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 
 - Complete Norma runtime: initial Anthropic Messages and OpenAI Chat Completions providers, core streaming/tool/permission harness and transcript persistence have Python ports. OpenAI Responses, Bedrock, compaction, lifecycle hooks, MCP, memory, skills, subagents, background tasks and coordinator remain unported.
 - ARTEX Planner, Worker, Goals and MainAgent implementations.
-- PostgreSQL schema/store parity and migrations.
+- Domain-level PostgreSQL repository/store parity and Go DB methods (the schema files and migration runner now exist in Python).
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.

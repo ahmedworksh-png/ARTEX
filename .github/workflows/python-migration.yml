@@ -11,6 +11,20 @@ on:
 jobs:
   python-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: artex-ci-password
+          POSTGRES_DB: artex
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U artex -d artex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +36,21 @@ jobs:
       - name: Run migration test suite
         env:
           PYTHONPATH: python
+          ARTEX_TEST_POSTGRES_DSN: postgres://artex:artex-ci-password@localhost:5432/artex?sslmode=disable
         run: python -m pytest -q
       - name: Compile Python sources
         run: python -m compileall -q python
+      - name: Build wheel and verify packaged PostgreSQL assets
+        run: |
+          python -m pip wheel . --no-deps --wheel-dir /tmp/artex-wheel
+          python - <<'PYCODE'
+          import glob
+          import zipfile
+          wheel = glob.glob('/tmp/artex-wheel/*.whl')[0]
+          with zipfile.ZipFile(wheel) as archive:
+              names = archive.namelist()
+          assert 'artex/persistence/sql/schema.sql' in names
+          migrations = [name for name in names if name.startswith('artex/persistence/sql/migrations/') and name.endswith('.sql')]
+          assert len(migrations) == 49, len(migrations)
+          print(f'wheel contains schema.sql and {len(migrations)} SQL migrations')
+          PYCODE

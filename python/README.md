@@ -8,7 +8,10 @@ component reaches its parity gate.
 
 - Typed immutable domain records.
 - A conservative, default-deny scope policy primitive.
-- Concurrent execution-budget ledger.\n- Runtime config file loading, config/skills/key directory precedence and PostgreSQL DSN resolution.\n- Task-scoped assessment User-Agent identities with exact HTTP(S) origin matching.\n- PostgreSQL DSN / URL secret redaction with fail-closed handling for malformed credentials.
+- Concurrent execution-budget ledger.
+- Runtime config file loading, config/skills/key directory precedence and PostgreSQL DSN resolution.
+- Task-scoped assessment User-Agent identities with exact HTTP(S) origin matching.
+- PostgreSQL DSN / URL secret redaction with fail-closed handling for malformed credentials.
 - Provider-neutral LLM messages, content blocks, usage and normalized stream events.
 - Initial async Anthropic Messages and OpenAI Chat Completions adapters.
 - Ordered tool registry, fail-closed tool defaults and JSON input-schema validation.
@@ -17,14 +20,17 @@ component reaches its parity gate.
 - Nonce-framed untrusted tool outputs and prompt-side trust instructions.
 - Append-only JSONL transcripts, UUID parent chains, sidechains and session resume.
 - Transcript-backed PersistentAgentSession wrapper with assistant-turn token accounting.
-- Contract and integration tests for these foundations.
+- Original PostgreSQL schema and all 49 numbered SQL migrations, unchanged from the Go source.
+- Async PostgreSQL pool, session advisory-lock startup, idempotent schema application,
+  deadlock retries, transactional migrations and SHA-256 migration history checks.
+- Contract tests plus an optional PostgreSQL 16 integration test in CI.
 
 ## Not yet a complete ARTEX port
 
-The ARTEX-specific Planner, Worker, Goals and MainAgent, PostgreSQL graph stores,
-HTTP API/SSE, traffic recording proxy, sandbox, DNS pinning, redirect enforcement,
-egress controls, evidence/archive chain, notification integrations, full Norma
-runtime features, and end-to-end compatibility tests remain incomplete.
+The ARTEX-specific Planner, Worker, Goals and MainAgent, domain PostgreSQL repository
+methods, HTTP API/SSE, traffic recording proxy, sandbox, DNS pinning, redirect
+enforcement, egress controls, evidence/archive chain, notification integrations,
+full Norma runtime features, and end-to-end compatibility tests remain incomplete.
 
 Do not deploy this workspace as a replacement for ARTEX. The Go implementation is
 still required. The migration ledger in docs/PYTHON_MIGRATION_LEDGER.md is the
