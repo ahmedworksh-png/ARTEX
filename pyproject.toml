@@ -19,9 +19,6 @@ dev = ["ruff>=0.8", "mypy>=1.13"]
 [tool.hatch.build.targets.wheel]
 packages = ["python/artex"]
 
-[tool.hatch.build.targets.wheel.force-include]
-"python/artex/persistence/sql" = "artex/persistence/sql"
-
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
 addopts = "-ra"
