@@ -45,6 +45,8 @@ class Database:
     def __init__(self, pool: Any, migrations: tuple[Migration, ...]) -> None:
         self.pool = pool
         self.migrations = migrations
+        self.secret_box: Any | None = None
+        self.traffic_trace_key: bytes | None = None
 
     @classmethod
     async def open(
@@ -137,6 +139,17 @@ class Database:
                             "SELECT pg_advisory_unlock($1)", SCHEMA_MIGRATION_LOCK_KEY
                         )
                     )
+
+    async def init_secrets(
+        self,
+        key_dir: str | Path,
+        *,
+        environment: dict[str, str] | None = None,
+    ) -> int:
+        """Initialize at-rest encryption and idempotently backfill legacy secrets."""
+        from artex.persistence.secrets import initialize_secrets
+
+        return await initialize_secrets(self, key_dir, environment=environment)
 
     async def create_exploration(self, description: str, goal: str) -> int:
         """Create an exploration root and return its generated identifier."""
