@@ -47,10 +47,6 @@ class EvidenceBindingNotFoundError(FindingTrafficError):
     """The requested traffic binding is not attached to this finding."""
 
 
-class GoalRevalidationRequired(FindingTrafficError):
-    """A proof-changing edit requires a transactional goal revalidator."""
-
-
 @dataclass(frozen=True, slots=True)
 class TrafficEvidenceSnapshot:
     id: str
