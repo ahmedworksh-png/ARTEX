@@ -234,8 +234,9 @@ async def set_finding_statuses_with_notify(
     if any existing finding is owned by another task. Goal revalidation and
     notification snapshots share the same transaction as the status write.
 
-    RSI lesson extraction is not performed here yet; the Go extraction/sync
-    lifecycle remains a separate migration requirement.
+    Changed findings are synchronized through the deterministic RSI lesson
+    extractor before commit. Extraction failures therefore roll back the status,
+    graph, notification and lesson-evidence changes together.
     """
     if not isinstance(status, str) or status not in FINDING_STATUSES:
         raise ValueError(f"invalid finding status {status!r}")
