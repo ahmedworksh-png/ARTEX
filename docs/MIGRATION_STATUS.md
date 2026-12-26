@@ -38,12 +38,22 @@ Upstream source tree audited: `c145855090a43d817fc22288e8eb15a6238e8199`
 27. `5a4856f5` — embed the upstream ATT&CK, CWE and OWASP WSTG datasets with validation, exact-ID lookup, ranked search and original attribution/license files.
 28. `d4f15268` — initial CommonMark-aware unsupported-absolute-claim scanner and tests (CI exposed 10 qualification/decoding gaps).
 29. `f4d17792` — align the negation/advice/denial rules with the Go grammar and add single-pass CommonMark reference decoding.
+30. `77594ff4` — task Markdown report renderer with triage-aware summaries, severity/verification counts, evidence quality, freshness, coverage gaps and untested-surface residuals.
+31. `88545047` — standalone and collection Markdown finding exports, CWE resolution, quality metadata and traffic references.
+32. `2cee8f3f` — ZIP evidence export with JSON binding manifests, request/response HTTP and raw-body files, CRC checks and private exclusive output.
+33. `009ce0f0` — immutable content-addressed body store with SHA-256/length checks, staging, fsync, atomic publication, verified copy and retention cleanup.
+34. `277784b2` / `006e335a` — Go-compatible AES-256-GCM secrets, key loading, ciphertext validation and conditional plaintext backfill under PostgreSQL advisory lock.
+35. `9bc2b9e7` / `21867472` — locked finding-traffic reads, encrypted-header opening, staged metadata/body copy and integrated ZIP export.
+36. `d85211bc` — Go-compatible snapshot normalization and SHA-256 identity calculation with Go-generated golden values.
+37. `1f77813e` / `a36cb7e7` — bounded offline ZIP verifier and `artex-verify-evidence` CLI for path, manifest, identity, HTTP/raw-body, CRC, limits and optional trusted-pin checks.
 
 ## Local validation
 
 The migration workspace was tested with Python 3.13.5:
 
-- GitHub Actions run `51939613876` for `f4d17792` completed successfully: 291 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging of all embedded knowledge and license assets.
+- GitHub Actions run `51945637595` for `75d9ada5` completed successfully: 398 tests, Python compilation, PostgreSQL 16 integration and wheel packaging with all 49 SQL migrations and embedded knowledge assets. This validates the JSON-depth and Go null-semantics change; a newer verifier parity test batch is still running.
+- GitHub Actions run `51945585779` for `7fafbc83` completed successfully: 398 tests, Python compilation and wheel packaging.
+- Earlier GitHub Actions run `51939613876` for `f4d17792` completed successfully: 291 tests, Python compilation, PostgreSQL 16 schema/migrations and wheel packaging.
 - GitHub Actions run `51939075069` for `5a4856f5` completed successfully: 212 tests, Python compilation, PostgreSQL 16 migrations and wheel packaging.
 - GitHub Actions run `51938425728` for `65c4ff84` completed successfully: 195 tests, Python compilation and wheel packaging.
 - GitHub Actions run `51938642208` for `5060fce5` completed successfully: 202 tests, Python compilation and wheel packaging.
@@ -65,7 +75,7 @@ This is a migration foundation, not an operational ARTEX replacement. The follow
 - HTTP API, authentication, SSE and frontend contract compatibility.
 - Recording MITM proxy, traffic replay/archive and evidence chain.
 - Sandbox, Landlock, egress enforcement, dial-time DNS pinning and redirect revalidation.
-- Notifications, most report rendering/export behavior, integrations, deployment and end-to-end parity. A pure report-quality formatting slice now distinguishes missing vs unavailable lookup state, renders POE/verification/attestations, warns on stale reports, sanitizes heading labels and bounds/UTF-8-safely truncates detailed report bodies; CommonMark-aware ATX/Setext heading reindentation is now implemented; the full task report renderer remains unported. A CommonMark-aware subset of unsupported-absolute-claim checks now exists and is tested. CSV export and bounded safe per-finding filenames have a Python slice; the full ZIP archive writer and traffic attachments are still outstanding; the ATT&CK/CWE/WSTG knowledge data and canonical CWE validation are now packaged. Configuration functions are not yet wired through the API/server or deployment lifecycle.
+- Notifications, several integrations, deployment and end-to-end parity remain unported. Reporting now has task Markdown, coverage gaps/residuals, single/bulk finding Markdown, ZIP exports and traffic attachment files; CSV export, safe filenames, claims scanning and canonical CWE validation are also present. Evidence has content-addressed storage, encrypted-header reads and an offline ZIP verifier. Capture-time proxy/replay, binding mutation and reference-safe retention remain unported. Configuration and secret initialization still need full API/server/deployment lifecycle integration.
 
 The Go application remains intact and is still required by the existing product. No claim of feature parity, production readiness, or independent Python runtime is made.
 
