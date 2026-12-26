@@ -364,10 +364,7 @@ class EgressPolicy:
         self.exact_hosts: frozenset[str] = frozenset()
         self.cidrs: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = tuple(_prefix(x) for x in cidrs if x.strip())
         self.extra_never = tuple(_prefix(x) for x in never)
-        self.local_addresses = frozenset(
-            ipaddress.ip_address(str(x).split("%", 1)[0])
-            for x in local_addresses
-        )
+        self.local_addresses = frozenset(_clean_address(x) for x in local_addresses)
         suffixes: list[str] = []
         exacts: set[str] = set()
         for item in domains:
@@ -475,7 +472,7 @@ class EgressPolicy:
             return self._denied_domain(host) is None and self.domain_allowed(host)
         if self._denied_address(address) is not None or _never_denied(address, self.extra_never):
             return False
-        return any(address in network for network in self.cidrs)
+        return self._ip_in_scope_cidr(address)
 
     def _ip_in_scope_cidr(self, address) -> bool:
         address = ipaddress.ip_address(str(address).split("%", 1)[0])
