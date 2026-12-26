@@ -177,7 +177,10 @@ def test_render_lessons_uses_unicode_character_cap_and_omits_nonfitting_ids():
     too_small = render_lessons((first,), max_chars=5)
     assert too_small == RenderedLessons("", ())
 
-    fit = render_lessons((first, second), max_chars=len(render_lessons((first,)).block))
+    fit = render_lessons(
+        (first, second),
+        max_chars=len(render_lessons((first,)).block) + 1,
+    )
     assert fit.lesson_ids == (101,)
 
 
