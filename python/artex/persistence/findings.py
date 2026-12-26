@@ -65,6 +65,29 @@ class FindingPage:
     page_size: int
 
 
+@dataclass(frozen=True, slots=True)
+class FindingGroup:
+    task_id: int | None
+    task_name: str
+    task_description: str
+    task_status: str
+    count: int
+    critical: int
+    high: int
+    medium: int
+    low: int
+    last_found_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class FindingGroupPage:
+    groups: tuple[FindingGroup, ...]
+    total_groups: int
+    total_findings: int
+    page: int
+    page_size: int
+
+
 class FindingStore:
     """Task-aware finding repository. Triage side effects are deliberately not bypassed."""
     def __init__(self,database:Any)->None: self.database=database
@@ -158,6 +181,76 @@ class FindingStore:
             out[int(r[0])]=FindingQuality(meta,int(r[5]),str(r[6]),str(r[7]),str(r[8]),str(r[9]),str(r[12]),int(r[10]),int(r[11]))
         return out
 
+
+
+    async def group_page(self, filters: FindingFilter | None = None, *, page: int = 1,
+                         page_size: int = 10) -> FindingGroupPage:
+        """Aggregate findings by live task (and one unassigned/deleted-task bucket).
+
+        Aggregates intentionally cover the live findings table only. Archived-task
+        summaries are not merged until the archive repository is ported.
+        """
+        selected = filters or FindingFilter()
+        page = page if isinstance(page, int) and not isinstance(page, bool) and page > 0 else 1
+        page_size = page_size if isinstance(page_size, int) and not isinstance(page_size, bool) and page_size > 0 else 10
+        where, args = _finding_where(selected)
+        grouped_from = (
+            " FROM findings f LEFT JOIN tasks t ON f.task_id=t.id" + where +
+            " GROUP BY t.id,t.name,t.description,t.status,t.paused,t.queued"
+        )
+        async with self.database.acquire() as connection:
+            totals = await connection.fetchrow(
+                "SELECT count(*), COALESCE(sum(finding_count),0) FROM "
+                "(SELECT count(*) AS finding_count" + grouped_from + ") grouped_findings",
+                *args,
+            )
+            total_groups, total_findings = int(totals[0] or 0), int(totals[1] or 0)
+            if total_groups == 0 or page > (total_groups - 1) // page_size + 1:
+                return FindingGroupPage((), total_groups, total_findings, page, page_size)
+
+            if selected.sort == "severity":
+                order = (
+                    f"MAX(CASE {_NORMALIZED_FINDING_SEVERITY} "
+                    "WHEN 'critical' THEN 4 WHEN 'high' THEN 3 "
+                    "WHEN 'medium' THEN 2 WHEN 'moderate' THEN 2 "
+                    "WHEN 'low' THEN 1 ELSE 0 END) DESC, "
+                    "MAX(f.created_at) DESC, t.id DESC NULLS LAST"
+                )
+            else:
+                order = "MAX(f.created_at) DESC, t.id DESC NULLS LAST"
+
+            query = (
+                "SELECT t.id, COALESCE(t.name,''), COALESCE(t.description,''), "
+                "COALESCE(CASE WHEN t.status IN ('done','failed','timeout') THEN t.status "
+                "WHEN t.queued THEN 'queued' WHEN t.paused THEN 'paused' ELSE t.status END,''), "
+                "count(*), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='critical'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='high'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='medium'), "
+                f"count(*) FILTER (WHERE {_NORMALIZED_FINDING_SEVERITY}='low'), "
+                "max(f.created_at)" + grouped_from + f" ORDER BY {order} "
+                f"LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}"
+            )
+            rows = await connection.fetch(
+                query, *args, page_size, (page - 1) * page_size
+            )
+
+        groups = tuple(
+            FindingGroup(
+                task_id=int(row[0]) if row[0] is not None else None,
+                task_name=str(row[1]),
+                task_description=str(row[2]),
+                task_status=str(row[3]),
+                count=int(row[4]),
+                critical=int(row[5]),
+                high=int(row[6]),
+                medium=int(row[7]),
+                low=int(row[8]),
+                last_found_at=row[9],
+            )
+            for row in rows
+        )
+        return FindingGroupPage(groups, total_groups, total_findings, page, page_size)
 
     async def list_page(self, filters: FindingFilter | None = None, *, page: int = 1,
                         page_size: int = 20) -> FindingPage:

@@ -1,6 +1,16 @@
 """PostgreSQL persistence infrastructure, migrations and exploration repositories."""
 
-from artex.persistence.findings import (FindingBatchResult, FindingFilter, FindingMeta, FindingPage, FindingQuality, FindingRecord, FindingStore)
+from artex.persistence.findings import (
+    FindingBatchResult,
+    FindingFilter,
+    FindingGroup,
+    FindingGroupPage,
+    FindingMeta,
+    FindingPage,
+    FindingQuality,
+    FindingRecord,
+    FindingStore,
+)
 
 from artex.persistence.activity_outbox import (
     ACTIVITY_OUTBOX_MAX_ATTEMPTS,
@@ -48,7 +58,7 @@ __all__ = [
     "ACTIVITY_OUTBOX_MAX_ATTEMPTS",
     "ActivityOutboxError",
     "ActivityOutboxStore",
-    "FindingBatchResult", "FindingFilter", "FindingMeta", "FindingPage", "FindingQuality", "FindingRecord", "FindingStore",
+    "FindingBatchResult", "FindingFilter", "FindingGroup", "FindingGroupPage", "FindingMeta", "FindingPage", "FindingQuality", "FindingRecord", "FindingStore",
     "ActivityRecord",
     "Constraint",
     "Database",

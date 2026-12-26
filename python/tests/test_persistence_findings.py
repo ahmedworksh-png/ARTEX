@@ -120,6 +120,32 @@ async def test_postgres_finding_list_filters_search_and_pagination():
         no_severity = await store.list_page(FindingFilter(severity="   "))
         assert no_severity.total == 0 and no_severity.items == ()
 
+        # A record without a task is grouped with any record whose task was deleted.
+        orphan_id = await store.add_finding(
+            0, 0, "XSS", "unassigned", "low", "unassigned summary", "proof", "worker"
+        )
+        finding_ids.append(orphan_id)
+        grouped = await store.group_page(FindingFilter(), page=1, page_size=10)
+        assert grouped.total_groups == 2 and grouped.total_findings == 4
+        by_task = {group.task_id: group for group in grouped.groups}
+        task_group = by_task[tid]
+        assert task_group.count == 3
+        assert (task_group.critical, task_group.high, task_group.medium, task_group.low) == (1, 1, 1, 0)
+        unassigned_group = by_task[None]
+        assert unassigned_group.count == 1 and unassigned_group.low == 1
+
+        group_page_one = await store.group_page(FindingFilter(), page=1, page_size=1)
+        group_page_two = await store.group_page(FindingFilter(), page=2, page_size=1)
+        assert group_page_one.total_groups == group_page_two.total_groups == 2
+        assert group_page_one.total_findings == group_page_two.total_findings == 4
+        assert len(group_page_one.groups) == len(group_page_two.groups) == 1
+        group_beyond = await store.group_page(FindingFilter(), page=99, page_size=1)
+        assert group_beyond.groups == () and group_beyond.total_groups == 2
+
+        idor_groups = await store.group_page(FindingFilter(vulnclass="IDOR"))
+        assert idor_groups.total_groups == 1 and idor_groups.total_findings == 1
+        assert idor_groups.groups[0].task_id == tid and idor_groups.groups[0].count == 1
+
     finally:
         async with db.acquire() as c:
             if finding_ids:
