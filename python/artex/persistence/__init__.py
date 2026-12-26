@@ -27,6 +27,17 @@ from artex.persistence.database import (
     SCHEMA_MIGRATION_LOCK_KEY,
 )
 from artex.persistence.secrets import SECRET_COLUMNS, initialize_secrets
+from artex.persistence.traffic_locks import (
+    ACTIVE_ARCHIVE_STATES,
+    ARCHIVE_FAILED,
+    EvidenceVersionConflict,
+    EvidenceWriteError,
+    FindingNotFoundError,
+    TaskArchiveStateError,
+    bump_finding_evidence_version_tx,
+    lock_finding_evidence_tx,
+    lock_task_evidence_tx,
+)
 from artex.persistence.traffic_evidence import (
     FINDING_EVIDENCE_LOCK_KEY,
     FindingTraffic,
@@ -119,5 +130,14 @@ __all__ = [
     "FindingTrafficNotFound",
     "FindingTrafficStore",
     "TrafficEvidenceSnapshot",
+    "ACTIVE_ARCHIVE_STATES",
+    "ARCHIVE_FAILED",
+    "EvidenceVersionConflict",
+    "EvidenceWriteError",
+    "FindingNotFoundError",
+    "TaskArchiveStateError",
+    "bump_finding_evidence_version_tx",
+    "lock_finding_evidence_tx",
+    "lock_task_evidence_tx",
     "validate_migration_history",
 ]
