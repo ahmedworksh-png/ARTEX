@@ -139,7 +139,7 @@ def test_task_report_uses_latest_row_triage_and_stale_report_warning():
     assert rendered.count(warning) == 1
     assert rendered.index(warning) < rendered.index("**Detailed report:**")
     assert "#### Overview" in rendered
-    assert "##### Fix" in rendered
+    assert "#### Fix" in rendered
 
 
 def test_task_report_handles_legacy_payloads_empty_summary_and_empty_findings():
