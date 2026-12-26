@@ -12,11 +12,17 @@ from artex.agents.clean_room import (
 )
 from artex.agents.harness import AgentSession, HarnessOptions
 from artex.agents.persistent import PersistentAgentSession
+from artex.agents.retest_runner import (
+    CleanRoomExecution,
+    CleanRoomRetestRunner,
+)
 
 __all__ = [
     "CleanRoomJudgement",
     "CleanRoomRun",
     "CleanRoomSessionRegistry",
+    "CleanRoomExecution",
+    "CleanRoomRetestRunner",
     "clean_room_browser_page_url",
     "clean_room_runs_script",
     "finding_runs_in_browser",
