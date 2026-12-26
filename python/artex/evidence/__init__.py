@@ -1,5 +1,11 @@
-"""Verified content-addressed HTTP evidence storage."""
-from artex.evidence.snapshot import normalize_snapshot, traffic_snapshot_id, utf8_clean, verify_snapshot_id
+"""Verified content-addressed HTTP evidence storage and archive checks."""
+
+from artex.evidence.snapshot import (
+    normalize_snapshot,
+    traffic_snapshot_id,
+    utf8_clean,
+    verify_snapshot_id,
+)
 from artex.evidence.store import (
     EvidenceBlobStore,
     EvidenceIntegrityError,
@@ -15,4 +21,19 @@ from artex.evidence.verify import (
     verify_file,
 )
 
-__all__ = [\n    "EvidenceBlobStore", "EvidenceIntegrityError", "hash_path",\n    "normalize_snapshot", "traffic_snapshot_id", "utf8_clean", "verify_snapshot_id",\n    "Outcome", "Pin", "VerifyFailure", "VerifyLimits", "VerifyResult",\n    "parse_pin", "verify_file",\n]
+__all__ = [
+    "EvidenceBlobStore",
+    "EvidenceIntegrityError",
+    "hash_path",
+    "normalize_snapshot",
+    "traffic_snapshot_id",
+    "utf8_clean",
+    "verify_snapshot_id",
+    "Outcome",
+    "Pin",
+    "VerifyFailure",
+    "VerifyLimits",
+    "VerifyResult",
+    "parse_pin",
+    "verify_file",
+]
