@@ -968,6 +968,12 @@ class FindingRetestStore:
 
 
 __all__ = [
+    "CLEAN_ROOM_MESSAGE",
+    "CLEAN_ROOM_NOTES",
+    "CLEAN_ROOM_PASSED",
+    "CLEAN_ROOM_SUPERSEDED",
+    "CleanRoomRecord",
+    "CleanRoomRun",
     "ActiveFindingRetest",
     "CreateFindingRetestResult",
     "FindingRetest",
