@@ -62,7 +62,10 @@ def test_root_and_node_reads_are_scoped_to_exploration():
     )
     node = asyncio.run(store.get_node(12))
     assert node.id == 12
-    assert all("exploration_id=$" in call[1] for call in conn.calls)
+    assert "WHERE id=$1" in conn.calls[0][1]
+    assert conn.calls[0][2] == (41,)
+    assert "WHERE id=$1 AND exploration_id=$2" in conn.calls[1][1]
+    assert conn.calls[1][2] == (12, 41)
 
 
 def test_add_node_atomically_validates_anchors_and_links():
