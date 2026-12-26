@@ -156,6 +156,8 @@ class GoalsDecomposer:
         self.max_tokens = max_tokens
         self.verification_guidance = verification_guidance.strip()
         self.emit = emit
+        self._bound_task_goal = ""
+        self._bound_task_description = ""
 
     @classmethod
     async def for_task(
@@ -178,7 +180,7 @@ class GoalsDecomposer:
         async with database.acquire() as connection:
             row = await connection.fetchrow(
                 """
-                SELECT exploration_id
+                SELECT exploration_id,goal,description
                 FROM tasks
                 WHERE id=$1
                   AND deleted_at IS NULL
@@ -195,7 +197,15 @@ class GoalsDecomposer:
             raise GoalDecompositionTaskUnavailable(
                 f"task {task_id} has no valid exploration"
             )
-        return cls(
+        if scope_guard is not None and scope_writer is None:
+            scope_store_factory = getattr(database, "task_scope_store", None)
+            if not callable(scope_store_factory):
+                raise TypeError(
+                    "database does not expose task_scope_store() for guarded scope registration"
+                )
+            scope_writer = scope_store_factory().add_agent_scope
+
+        decomposer = cls(
             provider,
             database.exploration(exploration_id),
             task_id=task_id,
@@ -204,6 +214,22 @@ class GoalsDecomposer:
             max_tokens=max_tokens,
             verification_guidance=verification_guidance,
             emit=emit,
+        )
+        decomposer._bound_task_goal = str(row["goal"] or "")
+        decomposer._bound_task_description = str(row["description"] or "")
+        return decomposer
+
+    async def decompose_task(self, *, non_streaming: bool = False) -> GoalDecompositionResult:
+        """Decompose the goal and description already stored on the bound task."""
+        if not self.task_id or not self._bound_task_goal.strip():
+            raise GoalDecompositionEmptyInput(
+                "decompose_task requires a GoalsDecomposer created with for_task() "
+                "and a non-empty persisted task goal"
+            )
+        return await self.decompose(
+            self._bound_task_goal,
+            self._bound_task_description,
+            non_streaming=non_streaming,
         )
 
     def _goal_tool(self) -> BuiltTool:
