@@ -348,7 +348,11 @@ class FindingTrafficStore:
         goal_revalidator: Any = None,
     ) -> None:
         """Edit, remove or reorder bindings with optimistic concurrency."""
-        if isinstance(binding_id, bool) or not isinstance(binding_id, int) or binding_id <= 0:
+        if order is None and (
+            isinstance(binding_id, bool)
+            or not isinstance(binding_id, int)
+            or binding_id <= 0
+        ):
             raise ValueError("binding_id must be a positive integer")
         if role is not None and not valid_traffic_role(role):
             raise ValueError("invalid traffic role")
