@@ -26,6 +26,7 @@ from artex.persistence.database import (
     MAX_OPEN_CONNECTIONS,
     SCHEMA_MIGRATION_LOCK_KEY,
 )
+from artex.persistence.secrets import SECRET_COLUMNS, initialize_secrets
 from artex.persistence.exploration import (
     Constraint,
     Node,
