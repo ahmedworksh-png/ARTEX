@@ -222,6 +222,12 @@ def _scope_covers(existing: TaskScopeRecord, candidate: _NormalizedScope) -> boo
             and existing.company_id == candidate.company_id
         )
 
+    if candidate.kind == "exact_host":
+        return (
+            existing.kind == "exact_host"
+            and existing.domain == candidate.domain
+        )
+
     if candidate.kind in {"icp", "keyword", "app"}:
         return existing.kind == candidate.kind and existing.value.casefold() == candidate.value.casefold()
 
@@ -312,23 +318,11 @@ class TaskScopeStore:
             for row in declared_rows:
                 if row.kind != "company" or not row.company_id:
                     continue
-                matched = await connection.fetchval(
-                    """
-                    SELECT EXISTS(
-                        SELECT 1
-                        FROM company_scope
-                        WHERE company_id=$1 AND kind='domain'
-                          AND ($2=$3 OR right($2,length($3)+1)='.'||$3)
-                    )
-                    """,
+                if await self._company_scope_covers(
+                    connection,
                     row.company_id,
                     candidate.domain,
-                    candidate.domain,
-                )
-                # company_scope rows themselves are read in the next query below;
-                # the placeholder form above is deliberately replaced by the
-                # company-domain predicate in _company_scope_covers().
-                if matched:
+                ):
                     return False
         return True
 
