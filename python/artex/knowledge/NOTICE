@@ -1,0 +1,13 @@
+MITRE Common Weakness Enumeration (CWE) data
+
+Copyright © 2006-2026, The MITRE Corporation. This work is reproduced and
+distributed with the permission of The MITRE Corporation.
+
+The embedded file data/cwe.json is generated from:
+https://cwe.mitre.org/data/csv/1000.csv
+
+The dataset is distributed under the MITRE CWE Terms of Use. The full terms are
+reproduced in licenses/CWE-TERMS.txt and are also available at:
+https://cwe.mitre.org/about/termsofuse.html
+
+This dataset is separate from the ARTEX repository's AGPL-3.0 license.

@@ -1,4 +1,6 @@
-"""Evidence-aware report formatting primitives."""
+"""Evidence-aware report formatting and safe finding exports."""
+
+from artex.knowledge import canonical_cwe, cwe_source_info, known_cwe_count
 
 from artex.reporting.exports import (
     CSV_HEADERS,
@@ -34,6 +36,9 @@ from artex.reporting.quality import (
 )
 
 __all__ = [
+    "canonical_cwe",
+    "cwe_source_info",
+    "known_cwe_count",
     "CSV_HEADERS",
     "MAX_FINDING_FILENAME_BASE_BYTES",
     "csv_cell",

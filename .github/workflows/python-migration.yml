@@ -52,5 +52,8 @@ jobs:
           assert 'artex/persistence/sql/schema.sql' in names
           migrations = [name for name in names if name.startswith('artex/persistence/sql/migrations/') and name.endswith('.sql')]
           assert len(migrations) == 49, len(migrations)
-          print(f'wheel contains schema.sql and {len(migrations)} SQL migrations')
+          assert 'artex/knowledge/data/cwe.json' in names
+          assert 'artex/knowledge/NOTICE' in names
+          assert 'artex/knowledge/licenses/CWE-TERMS.txt' in names
+          print(f'wheel contains schema.sql, {len(migrations)} SQL migrations and the MITRE CWE pack')
           PYCODE

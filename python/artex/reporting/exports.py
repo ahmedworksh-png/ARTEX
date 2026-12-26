@@ -137,10 +137,14 @@ def findings_csv(
 ) -> bytes:
     """Render the ARTEX findings CSV with BOM and spreadsheet-formula protection.
 
-    The knowledge taxonomy resolver is injected until the Python knowledge-pack
-    loader is ported. Without it the CWE column is intentionally blank; free text
-    is never guessed to be a CWE identifier.
+    The canonical resolver validates IDs against the embedded MITRE CWE pack.
+    A caller may inject an equivalent resolver for tests or another deployment;
+    free text is never guessed to be a CWE identifier.
     """
+    if canonical_cwe is None:
+        from artex.knowledge import canonical_cwe as resolver
+    else:
+        resolver = canonical_cwe
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(CSV_HEADERS)
@@ -153,7 +157,7 @@ def findings_csv(
         summary = str(getattr(finding, "summary", "") or "").strip()
         traffic_count = int(getattr(finding, "traffic_count", 0) or 0)
         vulnclass = str(getattr(finding, "vulnclass", "") or "")
-        cwe = canonical_cwe(vulnclass) if canonical_cwe is not None else ""
+        cwe = resolver(vulnclass)
         created_at = getattr(finding, "created_at", None)
         row = (
             str(identifier),

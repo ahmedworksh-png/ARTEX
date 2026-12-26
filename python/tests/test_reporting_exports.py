@@ -101,9 +101,12 @@ def test_csv_is_utf8_bom_sorted_and_cwe_resolver_is_explicit():
     assert rows[2][8] == "'+payload"
     assert rows[2][10] == "19,20"
     assert rows[2][11] == "CWE-79"
-    # Without a known taxonomy resolver, the CWE column stays empty.
+    # The default resolver uses the exact embedded MITRE list; free text is not guessed.
     without_resolver = list(csv.reader(io.StringIO(findings_csv([newer])[3:].decode("utf-8"))))
     assert without_resolver[1][11] == ""
+    known = _finding(8, vulnclass="cwe-79")
+    default_resolved = list(csv.reader(io.StringIO(findings_csv([known])[3:].decode("utf-8"))))
+    assert default_resolved[1][11] == "CWE-79"
 
 
 def test_sort_is_stable_for_equal_severity_and_timestamp():

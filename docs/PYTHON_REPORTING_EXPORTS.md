@@ -17,3 +17,7 @@ contains the authoritative MITRE list, which has not yet been ported; absent a
 resolver the column stays blank rather than guessing a CWE from arbitrary text.
 The Markdown/ZIP export path, traffic attachment writing and report-body
 reindentation remain unported.
+
+
+The report exporter accepts an optional resolver override for tests or alternate
+deployments; the default path calls `artex.knowledge.canonical_cwe`.
