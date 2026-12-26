@@ -45,7 +45,6 @@ from artex.persistence.traffic_locks import (
 )
 from artex.persistence.traffic_evidence import (
     EvidenceBindingNotFoundError,
-    GoalRevalidationRequired,
     PreparedTrafficEvidence,
     FINDING_EVIDENCE_LOCK_KEY,
     FindingTraffic,
@@ -138,7 +137,6 @@ __all__ = [
     "FindingTrafficNotFound",
     "FindingTrafficStore",
     "EvidenceBindingNotFoundError",
-    "GoalRevalidationRequired",
     "PreparedTrafficEvidence",
     "TrafficEvidenceSnapshot",
     "ACTIVE_ARCHIVE_STATES",
