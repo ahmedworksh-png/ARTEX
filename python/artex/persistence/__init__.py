@@ -80,6 +80,11 @@ from artex.persistence.counterevidence import (
     FindingTaskOwnershipError,
     append_finding_counterevidence_for_task,
 )
+from artex.persistence.report_verification import (
+    FindingReportVerificationResult,
+    ReportEvidenceChanged,
+    update_finding_report_with_verification,
+)
 from artex.persistence.recording import (
     FindingRecorder,
     NOTIFY_EVENT_FINDING_CREATED,
@@ -221,6 +226,9 @@ __all__ = [
     "verify_finding_proof_for_node",
     "FindingTaskOwnershipError",
     "append_finding_counterevidence_for_task",
+    "FindingReportVerificationResult",
+    "ReportEvidenceChanged",
+    "update_finding_report_with_verification",
     "FindingRecorder",
     "NOTIFY_EVENT_FINDING_CREATED",
     "REL_YIELDS",
