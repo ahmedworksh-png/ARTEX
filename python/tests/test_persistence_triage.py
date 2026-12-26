@@ -380,7 +380,7 @@ async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_e
             "idor",
             "Cross-account object access",
             "high",
-            "Another account's object was returned.",
+            f"Another account's object was returned ${suffix}.",
             "The victim object was returned to another user.",
             "triage-integration",
             (),
@@ -430,6 +430,18 @@ async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_e
                 """,
                 finding_id,
             )
+            lessons = await connection.fetch(
+                """
+                SELECT l.kind,l.action,l.status,
+                       (SELECT count(*) FROM rsi_lesson_evidence live
+                        WHERE live.lesson_id=l.id AND live.withdrawn_at IS NULL) AS support
+                FROM rsi_lessons l
+                JOIN rsi_lesson_evidence e ON e.lesson_id=l.id
+                WHERE e.source_kind='finding' AND e.source_id=$1
+                ORDER BY l.id
+                """,
+                finding_id,
+            )
 
         if isinstance(node_payload, str):
             node_payload = json.loads(node_payload)
@@ -449,9 +461,33 @@ async def test_postgres_triage_updates_graph_reopens_invalid_proof_and_records_e
             ("false_positive", "risk_accepted"),
         ]
         assert all(item["task_id"] == task_id for item in snapshots)
+        assert len(lessons) == 2
+        retired = [row for row in lessons if row["status"] == "retired"]
+        active = [row for row in lessons if row["status"] != "retired"]
+        assert len(retired) == 1 and retired[0]["kind"] == "negative"
+        assert retired[0]["support"] == 0
+        assert len(active) == 1 and active[0]["kind"] == "negative"
+        assert active[0]["support"] == 1
+        assert "(prior risk_accepted)" in active[0]["action"]
     finally:
         async with database.acquire() as connection:
             if finding_id:
+                await connection.execute(
+                    """
+                    WITH deleted AS (
+                        DELETE FROM rsi_lesson_evidence
+                        WHERE source_kind='finding' AND source_id=$1
+                        RETURNING lesson_id
+                    )
+                    DELETE FROM rsi_lessons l
+                    WHERE l.id IN (SELECT lesson_id FROM deleted)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM rsi_lesson_evidence e
+                          WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL
+                      )
+                    """,
+                    finding_id,
+                )
                 await connection.execute(
                     "DELETE FROM notification_events WHERE finding_id=$1",
                     finding_id,
