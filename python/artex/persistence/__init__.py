@@ -27,6 +27,10 @@ from artex.persistence.findings import (
     FindingStore,
 )
 
+from artex.persistence.counterevidence import (
+    FindingTaskOwnershipError,
+    append_finding_counterevidence_for_task,
+)
 from artex.persistence.recording import (
     FindingRecorder,
     NOTIFY_EVENT_FINDING_CREATED,
@@ -127,6 +131,8 @@ __all__ = [
     "FindingQuality",
     "FindingRecord",
     "FindingStore",
+    "FindingTaskOwnershipError",
+    "append_finding_counterevidence_for_task",
     "FindingRecorder",
     "NOTIFY_EVENT_FINDING_CREATED",
     "REL_YIELDS",
